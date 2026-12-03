@@ -10,13 +10,16 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import importlib.metadata
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import tarfile
+import urllib.error
 import urllib.request
+import zipfile
 
 import pymupdf
 from release_common import notice_dir, ocr_packages, version
@@ -28,16 +31,68 @@ VERSION = version(ROOT)
 CACHE.mkdir(parents=True, exist_ok=True)
 
 
-def fetch(url: str, target: Path, sha256: str | None = None) -> Path:
+def fetch(url: str, target: Path, sha256: str | None = None, archived: dict | None = None) -> Path:
     if not target.exists():
         print(f"Downloading {target.name}", flush=True)
         temporary = target.with_suffix(target.suffix + ".partial")
-        with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as out:
-            shutil.copyfileobj(response, out)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, temporary.open("wb") as out:
+                shutil.copyfileobj(response, out)
+        except urllib.error.HTTPError as error:
+            if error.code != 404 or not archived:
+                raise
+            # The upstream repository is gone. Take the identical archive from
+            # an earlier ADF release; its checksum is pinned below.
+            print(f"Upstream returned 404; using {target.name} from {archived['release']}", flush=True)
+            fetch_archived(archived["url"], target.name, temporary)
+            sha256 = archived["sha256"]
         temporary.replace(target)
+    if archived and sha256 is None:
+        sha256 = archived["sha256"]
     if sha256 and hashlib.file_digest(target.open("rb"), "sha256").hexdigest() != sha256:
         raise RuntimeError(f"Checksum mismatch: {target.name}")
     return target
+
+
+class RangeReader(io.RawIOBase):
+    """Seekable view of a remote file, read with HTTP range requests."""
+
+    def __init__(self, url: str) -> None:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as response:
+            self.url, self.size = response.url, int(response.headers["Content-Length"])
+        self.position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.position
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.position = (offset, self.position + offset, self.size + offset)[whence]
+        return self.position
+
+    def readinto(self, buffer) -> int:
+        if self.position >= self.size or not len(buffer):
+            return 0
+        end = min(self.position + len(buffer), self.size) - 1
+        request = urllib.request.Request(self.url, headers={"Range": f"bytes={self.position}-{end}"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            if response.status != 206:
+                raise RuntimeError(f"Range request refused for {self.url}")
+            data = response.read()
+        buffer[:len(data)] = data
+        self.position += len(data)
+        return len(data)
+
+
+def fetch_archived(url: str, member: str, destination: Path) -> None:
+    # Only the requested member is read, not the whole release archive.
+    with zipfile.ZipFile(io.BufferedReader(RangeReader(url), 8 * 1024 * 1024)) as archive,             archive.open(member) as data, destination.open("wb") as out:
+        shutil.copyfileobj(data, out, 8 * 1024 * 1024)
 
 
 def prepare_destination() -> None:
@@ -114,6 +169,13 @@ def main() -> None:
         'rapid-table': ('RapidAI/RapidTable', '22592283c1f9d7c5a014c96c4ecc57de0b3ebfce'),
         'rapidocr': ('RapidAI/RapidOCR', '095232a4c94f7f0e6600ba5bba1177010ad696d4'),
     }
+    # github.com/microsoft/onnxruntime returns 404 since December 2026. ADF
+    # 0.3.46 shipped the archive retrieved from it at this commit.
+    archived_sources = {
+        ('onnxruntime', '1.29.0'): dict(release='ADF 0.3.46',
+            url='https://github.com/Keilkim/ADF/releases/download/v0.3.46/ADF-ThirdParty-Sources-0.3.46.zip',
+            sha256='00a7483d894037b23e5f2a7d9b18c4026e3585e2636b316cd2870b6e1bc660cb'),
+    }
     for package in dict.fromkeys(['pymupdf', 'pillow', 'fonttools', 'python-hwpx', 'lxml', 'cryptography', 'cffi', 'pycparser', *ocr_packages(ROOT)]):
         try:
             version = importlib.metadata.version(package)
@@ -124,6 +186,8 @@ def main() -> None:
             sources.append(dict(name=package, version=version, commit=commit,
                 url=f'https://codeload.github.com/{repo}/tar.gz/{commit}',
                 filename=f'{package}-{version}-source.tar.gz', sha256=None))
+            if (package, version) in archived_sources:
+                sources[-1]['archived'] = archived_sources[package, version]
             continue
         with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{version}/json", timeout=30) as response:
             metadata = json.load(response)
@@ -149,9 +213,15 @@ def main() -> None:
         filename=f'geos-{geos_version}.tar.bz2', sha256=None))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda entry: fetch(entry["url"], CACHE / entry["filename"], entry["sha256"]), sources))
+        list(pool.map(lambda entry: fetch(entry["url"], CACHE / entry["filename"], entry["sha256"], entry.get("archived")), sources))
     for source in sources:
-        if source["sha256"] is None:
+        archived = source.pop("archived", None)
+        if archived:
+            source["sha256"] = archived["sha256"]
+            source["checksum_origin"] = (f"Computed from the archive retrieved over HTTPS from the upstream project; "
+                                         f"the upstream repository is no longer available, so the identical archive "
+                                         f"published with {archived['release']} is used and checked against this value.")
+        elif source["sha256"] is None:
             with (CACHE / source["filename"]).open("rb") as data:
                 source["sha256"] = hashlib.file_digest(data, "sha256").hexdigest()
             source["checksum_origin"] = "Computed from the archive retrieved over HTTPS from the upstream project."
