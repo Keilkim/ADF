@@ -97,7 +97,7 @@ class TabTests(unittest.TestCase):
         self.old_hook = sys.excepthook
         sys.excepthook = lambda kind, error, tb: self.callback_errors.append(error)
         self.temp = tempfile.TemporaryDirectory(prefix='adf-tabs-')
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.paths = {}
         for name, pages in [('alpha', 2), ('bravo', 3), ('charlie', 4), ('delta', 5)]:
             path = self.root/f'{name}.pdf'
@@ -304,6 +304,15 @@ class TabTests(unittest.TestCase):
         self.host.set_current(first)
         self.assertTrue(dock.isVisible())
         dock.setFloating(False)
+
+    def test_closing_a_tab_cancels_its_pending_view_update(self):
+        first, second = self.open('alpha', 'bravo')
+        first.view_unsettled = True
+        self.host.set_current(first)
+        self.assertTrue(self.manager.close_tab(first))
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+        self.assertIs(self.host.current_tab(), second)
 
     def test_ctrl_w_on_a_dirty_tab_keeps_it_when_canceled(self):
         first, second = self.open('alpha', 'bravo', origin=self.home)

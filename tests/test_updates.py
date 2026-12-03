@@ -1163,7 +1163,7 @@ class TabbedUpdateTests(unittest.TestCase):
         without_smart_app_control(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.paths = {}
         for name in ('alpha', 'bravo', 'charlie'):
             path = self.root/f'{name}.pdf'

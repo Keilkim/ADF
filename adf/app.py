@@ -1037,7 +1037,7 @@ class MainWindow(QMainWindow):
     def set_tab_active(self, active):
         """A tab moved to the back hides its floating stamp library, and gets it back on return."""
         if active and self.view_unsettled:
-            QTimer.singleShot(0, self.settle_view)
+            QTimer.singleShot(0, self, self.settle_view)
         dock = self.stamp_dock
         if dock is None:
             return
@@ -1213,7 +1213,7 @@ class MainWindow(QMainWindow):
                 remember_recent(self.settings, candidate.path or path)
                 self.refresh_recent_documents()
             self.notice.showMessage('문서를 열었습니다 · Ctrl+S 저장 · Ctrl+Shift+S 다른 이름 저장',6000)
-            QTimer.singleShot(300, self.offer_update)
+            QTimer.singleShot(300, self, self.offer_update)
             return True
         except Exception as e:
             if candidate is not None:

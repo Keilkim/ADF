@@ -583,7 +583,7 @@ class DocumentHost(QMainWindow):
         if kind == QEvent.Type.WindowStateChange and not self.isFullScreen():
             tab = self.current_tab()
             if tab is not None and tab.fullscreen.active:
-                QTimer.singleShot(0, tab.fullscreen.exit)
+                QTimer.singleShot(0, tab, tab.fullscreen.exit)
         elif kind == QEvent.Type.ActivationChange and self.isActiveWindow():
             self.activated.emit(self)
 

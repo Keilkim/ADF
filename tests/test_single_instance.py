@@ -36,7 +36,7 @@ def make_pdf(path, pages=1):
         for i in range(pages):
             doc.new_page(width=300, height=400).insert_text((40, 60), f'{Path(path).stem} {i+1}')
         doc.save(path)
-    return str(path)
+    return str(Path(path).resolve())
 
 
 CLIENT_SCRIPT = textwrap.dedent('''

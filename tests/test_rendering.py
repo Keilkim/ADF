@@ -3,6 +3,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -306,6 +307,7 @@ class RenderingTests(unittest.TestCase):
         self.assertNotIn(view, set(clock.subscribers))
         self.assertFalse(clock.timer.isActive())
         with patch('adf.fullscreen.motion_enabled', return_value=True):
+            view.start_right = True
             view.set_mode('spread')
             view.goto(1)            # pages 2 and 3 side by side
             view.render_timer.stop()
@@ -319,7 +321,9 @@ class RenderingTests(unittest.TestCase):
             view.render_visible()   # a hidden view never starts the sweep again
             self.assertNotIn(view, set(clock.subscribers))
             self.window.show()
-            QTest.qWait(150)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and any(page.pixmap is None for page in view.pages[1:]):
+                QTest.qWait(10)
             self.assertTrue(all(page.pixmap is not None for page in view.pages[1:]))
             self.assertNotIn(view, set(clock.subscribers))
             self.assertFalse(clock.timer.isActive())
