@@ -100,16 +100,11 @@ class LoadingTests(unittest.TestCase):
             window.document.rotate([0], 90)
             original_document = window.document
             original_bytes = original_document.doc.tobytes(no_new_id=True)
-            cancel = QTimer(window)
-            cancel.setInterval(10)
             ticks = []
-            def stop_loading():
+            def stop_loading(page):
                 ticks.append(1)
-                if window.loading_dialog is not None:
-                    window.loading_dialog.reject()
-                    cancel.stop()
-            cancel.timeout.connect(stop_loading)
-            cancel.start()
+                page.reject()
+            window.loadingStarted.connect(stop_loading)
             with patch.object(window, 'maybe_save', return_value=True), patch.object(window, 'error') as error:
                 self.assertFalse(window.open_path(self.source))
                 error.assert_not_called()

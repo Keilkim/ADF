@@ -1,7 +1,10 @@
 """Ink survives PDF save/undo and uses page coordinates for mouse and tablet input."""
 import os
 from pathlib import Path
+import random
+import statistics
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -623,6 +626,78 @@ class PenTests(unittest.TestCase):
         self.assertEqual(doc.revision, revision)
         self.assertEqual(doc.doc[0].get_pixmap().samples, before)
 
+    def test_undo_redo_ink_reuses_objects_and_survives_page_history(self):
+        document = self.window.document
+        for index in range(4):
+            with patch.object(document, '_snapshot', side_effect=AssertionError('ink used a full PDF')):
+                document.add_ink(0, [[(20, 45 + index), (90, 65 + index)]], '#171717', 1, 'brush')
+        painted = document.doc[0].get_pixmap().samples
+        objects = document.doc.xref_length()
+        with patch.object(document, '_snapshot', side_effect=AssertionError('ink used a full PDF')):
+            for _ in range(6):
+                self.assertTrue(document.undo())
+                self.assertTrue(document.redo())
+        self.assertEqual(document.doc.xref_length(), objects)
+        document.rotate([0], 90)
+        self.assertTrue(document.undo())
+        self.assertTrue(document.undo())
+        self.assertEqual(len(list(document.doc[0].annots())), 3)
+        self.assertTrue(document.redo())
+        self.assertEqual(document.doc[0].get_pixmap().samples, painted)
+        self.assertTrue(document.redo())
+
+    def test_ctrl_z_undoes_page_move_before_the_stroke_drawn_earlier(self):
+        def state():
+            doc = self.window.document.doc
+            return [doc[i].rotation for i in range(doc.page_count)], [len(doc[i].annot_xrefs()) for i in range(doc.page_count)]
+
+        self.draw(0)
+        self.window.view.goto(0)
+        self.app.processEvents()
+        self.window.actions['down'].trigger()
+        self.assertEqual(state(), ([90, 0, 180, 270], [0, 1, 0, 0]))
+        self.window.activateWindow()
+        self.window.view.setFocus()
+        self.app.processEvents()
+        QTest.keyClick(self.window.view.viewport(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        self.app.processEvents()
+        # One history: the later page move comes back first, the stroke stays.
+        self.assertEqual(state(), ([0, 90, 180, 270], [1, 0, 0, 0]))
+        QTest.keyClick(self.window.view.viewport(), Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        self.app.processEvents()
+        self.assertEqual(state(), ([0, 90, 180, 270], [0, 0, 0, 0]))
+        self.assertFalse(self.window.document.can_undo)
+        self.window.actions['redo'].trigger()
+        self.assertEqual(state(), ([0, 90, 180, 270], [1, 0, 0, 0]))
+        self.window.actions['redo'].trigger()
+        self.assertEqual(state(), ([90, 0, 180, 270], [0, 1, 0, 0]))
+        self.assertFalse(self.window.document.can_redo)
+
+    def test_eraser_rolls_back_when_a_later_replacement_fails_after_creation(self):
+        from adf.ink import write_ink
+        document = self.window.document
+        for y in (80, 100):
+            document.add_ink(0, [[(20, y), (180, y)]], '#232323', 2)
+        revision = document.revision
+        page = document.doc[0]
+        annotations = page.annot_xrefs()
+        before = page.get_pixmap().samples
+        written = []
+
+        def fail_after_creating(*args, **kwargs):
+            written.append(write_ink(*args, **kwargs))
+            if len(written) == 2:
+                raise OSError('replacement failed after creation')
+            return written[-1]
+
+        with patch('adf.ink.write_ink', side_effect=fail_after_creating):
+            with self.assertRaises(OSError):
+                document.erase_ink(0, [((100, 60), (100, 120))], 5)
+        self.assertEqual(len(written), 2)
+        self.assertEqual(document.revision, revision)
+        self.assertEqual(page.annot_xrefs(), annotations)
+        self.assertEqual(page.get_pixmap().samples, before)
+
     def test_popover_tablet_dismissal_and_eraser_tablet_input(self):
         device = QPointingDevice('test stylus', 20, QInputDevice.DeviceType.Stylus,
             QPointingDevice.PointerType.Pen, QInputDevice.Capability.Position | QInputDevice.Capability.Pressure, 1, 1)
@@ -670,3 +745,226 @@ class PenTests(unittest.TestCase):
             doc.erase_ink(0, [((30, 40), (100, 40))], 10)
         self.assertEqual(doc.revision, revision)
         self.assertFalse(doc.can_undo)
+
+
+class InkHistoryTests(unittest.TestCase):
+    """Ink history records annotation objects instead of copying the whole PDF."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='adf-ink-history-')
+        self.root = Path(self.temp.name)
+        self.document = PdfDocument()
+
+    def tearDown(self):
+        self.document.close()
+        self.temp.cleanup()
+
+    def open_new(self, pages=1, padding=0):
+        with pymupdf.open() as pdf:
+            for index in range(pages):
+                pdf.new_page().insert_text((50, 50), f'page {index}')
+            if padding:
+                # Incompressible data keeps the file at its nominal size.
+                pdf.embfile_add('padding', random.Random(7).randbytes(padding))
+            data = bytearray(pdf.tobytes())
+        self.document.open_bytes(data, self.root/'source.pdf')
+        return len(data)
+
+    def no_snapshots(self):
+        return patch.object(self.document, '_snapshot', side_effect=AssertionError('ink used a full PDF'))
+
+    def counted_snapshots(self):
+        calls = []
+        original = self.document._snapshot
+        return calls, patch.object(self.document, '_snapshot', side_effect=lambda: calls.append(1) or original())
+
+    def ink_state(self, index=0):
+        page = self.document.doc[index]
+        return ([(read_ink(annotation), round(annotation.opacity, 4), annotation.border['width'],
+                  annotation.colors['stroke']) for annotation in page.annots()],
+                page.get_pixmap().samples)
+
+    def stroke_times(self):
+        times = []
+        with self.no_snapshots():
+            for index in range(4):
+                start = time.perf_counter()
+                self.document.add_ink(0, [[(20, 45 + index), (90, 65 + index), (150, 70)]],
+                                      '#171717', 1.2, 'pencil', [[.4, .8, .6]])
+                times.append(time.perf_counter() - start)
+        self.assertEqual(len(self.document.doc[0].annot_xrefs()), 4)
+        return statistics.median(times)
+
+    def test_four_strokes_on_16_mib_pdf_take_no_snapshot_and_do_not_scale_with_size(self):
+        self.open_new()
+        tiny = self.stroke_times()
+        self.document.close()
+        self.assertGreaterEqual(self.open_new(padding=16 << 20), 16 << 20)
+        large = self.stroke_times()
+        self.assertLessEqual(large, max(5 * tiny, tiny + .05))
+        with self.no_snapshots():
+            for _ in range(4):
+                self.assertTrue(self.document.undo())
+            for _ in range(4):
+                self.assertTrue(self.document.redo())
+        self.assertEqual(len(self.document.doc[0].annot_xrefs()), 4)
+
+    def test_undo_redo_across_page_edits_keeps_xref_table_bounded(self):
+        self.open_new(pages=2)
+        document = self.document
+        document.rotate([0], 90)
+        document.add_ink(0, [[(20, 45), (90, 65)]], '#171717', 1)
+        length = document.doc.xref_length()
+        for _ in range(30):
+            for step in (document.undo, document.undo, document.redo, document.redo):
+                self.assertTrue(step())
+        self.assertEqual(document.doc.xref_length(), length)
+        self.assertEqual(len(document.doc[0].annot_xrefs()), 1)
+        # Mixed ink and page steps, undone and redone completely each cycle.
+        xref = document.add_ink(1, [[(30, 60), (120, 90)]], '#2040d0', 4, 'brush', [[.3, .9]])
+        page = document.doc[1]
+        data = read_ink(page.load_annot(xref))
+        document.reorder([1, 0])
+        xref = document.doc[0].annot_xrefs()[0][0]
+        document.transform_ink(0, xref, [[(x + 10, y + 5) for x, y in data['paths'][0]]],
+                               [data['frame'][0] + 10, data['frame'][1] + 5, *data['frame'][2:]])
+        document.erase_ink(0, [((75, 50), (75, 120))], 4)
+        document.rotate([1], 180)
+        steps = len(document._undo)
+        final = [self.ink_state(i) for i in range(2)]
+        for cycle in range(12):
+            for _ in range(steps):
+                self.assertTrue(document.undo())
+            self.assertEqual([len(document.doc[i].annot_xrefs()) for i in range(2)], [0, 0])
+            for _ in range(steps):
+                self.assertTrue(document.redo())
+            if cycle == 0:
+                length = document.doc.xref_length()
+            self.assertEqual(document.doc.xref_length(), length)
+        self.assertEqual([self.ink_state(i) for i in range(2)], final)
+        output = self.root/'cycled.pdf'
+        document.save(output)
+        with pymupdf.open(output) as saved:
+            self.assertEqual([len(page.annot_xrefs()) for page in saved], [1, 1])
+            page = saved[0]
+            self.assertEqual(len(read_ink(page.first_annot)['paths']), 2)
+
+    def external_ink(self):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            annotation = page.add_ink_annot([[(20, 45), (90, 65), (150, 70)]])
+            annotation.set_info(title='Other app', subject='review')
+            annotation.set_border(width=3)
+            annotation.update()
+            pdf.xref_set_key(annotation.xref, 'OtherAppData', '(kept by undo)')
+            data = bytearray(pdf.tobytes())
+        self.document.open_bytes(data, self.root/'external.pdf')
+        return self.document.doc[0].annot_xrefs()[0][0]
+
+    def objects(self):
+        doc = self.document.doc
+        return [(xref, doc.xref_object(xref, compressed=True)) for xref, _, _ in doc[0].annot_xrefs()]
+
+    def assert_snapshot_round_trip(self, edit):
+        before = self.objects(), self.document.doc[0].get_pixmap().samples
+        calls, counting = self.counted_snapshots()
+        with counting:
+            edit()
+            self.assertEqual(len(calls), 1)
+        self.assertEqual(type(self.document._undo[-1]).__name__, '_Snapshot')
+        after = self.objects(), self.document.doc[0].get_pixmap().samples
+        self.assertNotEqual(after, before)
+        self.assertTrue(self.document.undo())
+        self.assertEqual((self.objects(), self.document.doc[0].get_pixmap().samples), before)
+        self.assertTrue(self.document.redo())
+        self.assertEqual((self.objects(), self.document.doc[0].get_pixmap().samples), after)
+        self.assertTrue(self.document.undo())
+        self.assertEqual((self.objects(), self.document.doc[0].get_pixmap().samples), before)
+
+    def test_external_ink_edits_use_snapshots_and_undo_restores_them_exactly(self):
+        xref = self.external_ink()
+        self.assertIn('OtherAppData', self.document.doc.xref_get_keys(xref))
+        page = self.document.doc[0]
+        data = read_ink(page.load_annot(xref))
+        moved = [[(x + 15, y + 10) for x, y in data['paths'][0]]]
+        frame = [data['frame'][0] + 15, data['frame'][1] + 10, *data['frame'][2:]]
+        self.assert_snapshot_round_trip(lambda: self.document.transform_ink(0, xref, moved, frame))
+        self.assert_snapshot_round_trip(lambda: self.document.erase_ink(0, [((60, 30), (60, 90))], 5))
+        self.assert_snapshot_round_trip(lambda: self.document.delete_ink(0, xref))
+        self.assertIn('OtherAppData', self.document.doc.xref_get_keys(xref))
+
+    def test_unrecordable_written_ink_falls_back_to_snapshot(self):
+        from adf.ink_history import _InkObject
+        self.open_new()
+        document = self.document
+        xref = document.add_ink(0, [[(20, 45), (90, 65)]], '#171717', 1)
+        capture = _InkObject.capture
+        refused = []
+
+        def refuse_new(doc, captured, position):
+            # Accept the existing ink, refuse what edit_ink just wrote.
+            if captured != xref:
+                refused.append(captured)
+                return None
+            return capture(doc, captured, position)
+
+        for edit, added in ((lambda: document.add_ink(0, [[(30, 90), (140, 120)]], '#c03030', 2), 1),
+                            (lambda: document.transform_ink(0, xref, [[(30, 55), (100, 75)]], [65, 65, 76, 26, 0]), 0)):
+            before = self.objects(), document.doc[0].get_pixmap().samples
+            revision = document.revision
+            with patch.object(_InkObject, 'capture', side_effect=refuse_new):
+                calls, counting = self.counted_snapshots()
+                with counting:
+                    edit()
+                self.assertEqual(len(calls), 1)
+            self.assertEqual(document.revision, revision + 1)
+            self.assertEqual(type(document._undo[-1]).__name__, '_Snapshot')
+            after = self.objects(), document.doc[0].get_pixmap().samples
+            # The refused object is not left on the page beside the real edit.
+            self.assertEqual(len(after[0]), len(before[0]) + added)
+            self.assertNotIn(refused[-1], [x for x, _ in after[0]])
+            self.assertTrue(document.undo())
+            self.assertEqual((self.objects(), document.doc[0].get_pixmap().samples), before)
+            self.assertTrue(document.redo())
+            self.assertEqual((self.objects(), document.doc[0].get_pixmap().samples), after)
+            xref = document.doc[0].annot_xrefs()[0][0]
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(len(document.doc[0].annot_xrefs()), 2)
+
+    def test_reopened_ink_transform_erase_delete_undo_restores_every_property(self):
+        self.open_new()
+        document = self.document
+        document.add_ink(0, [[(30, 60), (90, 80), (150, 70)]], '#c03030', 2, 'pencil', [[.2, .6, .9]])
+        document.add_ink(0, [[(30, 120), (200, 120)]], '#2040d0', 6, 'marker', [[.5, .7]])
+        document.add_ink(0, [[(30, 180), (90, 200), (150, 190), (200, 185)]], '#108040', 4, 'brush',
+                         [[.3, .9, .6, .2]])
+        saved = self.root/'inked.pdf'
+        document.save(saved)
+        document.close()
+        document.open(saved)
+        states = [self.ink_state()]
+        with self.no_snapshots():
+            page = document.doc[0]
+            first = page.annot_xrefs()[0][0]
+            data = read_ink(page.load_annot(first))
+            document.transform_ink(0, first, [[(x + 10, y + 5) for x, y in data['paths'][0]]],
+                                   [data['frame'][0] + 10, data['frame'][1] + 5, data['frame'][2] * 1.2,
+                                    data['frame'][3], 0])
+            states.append(self.ink_state())
+            self.assertTrue(document.erase_ink(0, [((110, 100), (110, 140))], 5))
+            states.append(self.ink_state())
+            document.delete_ink(0, document.doc[0].annot_xrefs()[-1][0])
+            states.append(self.ink_state())
+            for expected in reversed(states[:-1]):
+                self.assertTrue(document.undo())
+                self.assertEqual(self.ink_state(), expected)
+            for expected in states[1:]:
+                self.assertTrue(document.redo())
+                self.assertEqual(self.ink_state(), expected)
+        # Z-order: the moved pencil keeps its place beneath the erased marker.
+        kinds = [ink[0]['kind'] for ink in states[0][0]]
+        self.assertEqual(kinds, ['pencil', 'marker', 'brush'])
+        self.assertEqual([ink[0]['kind'] for ink in states[1][0]], kinds)
+        self.assertEqual([ink[0]['uid'] for ink in states[1][0]], [ink[0]['uid'] for ink in states[0][0]])
+        self.assertEqual(len(states[2][0][1][0]['paths']), 2)
+        self.assertEqual([ink[0]['kind'] for ink in states[3][0]], ['pencil', 'marker'])

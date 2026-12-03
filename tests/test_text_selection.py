@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -253,6 +254,29 @@ class SelectionWorkflowTests(unittest.TestCase):
         QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=bottom)
         self.assertFalse(self.view.selection_scroll.isActive())
 
+
+    def test_paragraph_editor_returns_to_its_window_after_an_edit(self):
+        self.open()
+        window = self.window
+        self.assertIs(self.view.editor_home, window)
+        window.actions['text'].trigger()
+        self.app.processEvents()
+        # Even when the view sits in another top-level window, as a tab does,
+        # the editor goes back to the window that owns it.
+        other = QWidget()
+        self.addCleanup(other.deleteLater)
+        with unittest.mock.patch.object(self.view, 'window', return_value=other):
+            for _ in range(2):
+                word = self.word('second')
+                QTest.mouseClick(self.view.viewport(), Qt.MouseButton.LeftButton,
+                                 pos=self.point(word.x0+word.width/2, word.y0+word.height/2))
+                self.assertIsNotNone(self.view.text_placement)
+                self.assertIsNot(window.text_value.parent(), window)
+                window.text_value.setPlainText('Edited paragraph')
+                self.view.clear_text_selection()
+                self.assertIsNone(self.view.text_placement)
+                self.assertIs(window.text_value.parent(), window)
+                self.assertFalse(window.text_value.isVisible())
 
 if __name__ == '__main__':
     unittest.main()

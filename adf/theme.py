@@ -11,6 +11,10 @@ ACCENT_SOFT = '#faf1f3'
 ACCENT_SELECTED = '#f7e3e6'
 SURFACE = '#f8fafc'
 WORKSPACE = '#e9edf3'
+# Loading placeholders: a cool grey with a lighter sweep (see skeleton.py).
+SKELETON_BASE = '#e3e7ed'
+SKELETON_HIGHLIGHT = '#f1f4f8'
+SIDEBAR = '#f1f5f9'
 
 
 def apply_theme(app):
@@ -69,6 +73,7 @@ def icon(name, color='#525b6a'):
         'rotate': [(5,9,5,3),(5,9,11,9),(5,8,10,4),(10,4,17,5),(17,5,21,11),(21,11,19,18),(19,18,12,21),(12,21,6,18)],
         'trash': [(4,6,20,6),(9,6,9,3),(9,3,15,3),(15,3,15,6),(6,6,7,21),(7,21,17,21),(17,21,18,6),(10,10,10,17),(14,10,14,17)],
         'plus': [(12,5,12,19),(5,12,19,12)],
+        'close': [(7,7,17,17),(17,7,7,17)],
         'minus': [(5,12,19,12)],
         'fullscreen': [(9,4,4,4),(4,4,4,9),(15,4,20,4),(20,4,20,9),(4,15,4,20),(4,20,9,20),(20,15,20,20),(20,20,15,20)],
         'fullscreen_exit': [(4,9,9,9),(9,9,9,4),(20,9,15,9),(15,9,15,4),(9,20,9,15),(9,15,4,15),(15,20,15,15),(15,15,20,15)],
@@ -94,6 +99,7 @@ def icon(name, color='#525b6a'):
         'continuous': [(6,1,18,1),(18,1,18,10),(18,10,6,10),(6,10,6,1),(6,14,18,14),(18,14,18,23),(18,23,6,23),(6,23,6,14)],
         'spread': [(2,4,10,4),(10,4,10,20),(10,20,2,20),(2,20,2,4),(14,4,22,4),(22,4,22,20),(22,20,14,20),(14,20,14,4)],
         'grid': [(3,3,10,3),(10,3,10,10),(10,10,3,10),(3,10,3,3),(14,3,21,3),(21,3,21,10),(21,10,14,10),(14,10,14,3),(3,14,10,14),(10,14,10,21),(10,21,3,21),(3,21,3,14),(14,14,21,14),(21,14,21,21),(21,21,14,21),(14,21,14,14)],
+        'list': [(3,6,5,6),(9,6,21,6),(3,12,5,12),(9,12,21,12),(3,18,5,18),(9,18,21,18)],
         'spread_continuous': [(2,1,10,1),(10,1,10,10),(10,10,2,10),(2,10,2,1),(14,1,22,1),(22,1,22,10),(22,10,14,10),(14,10,14,1),(2,14,10,14),(10,14,10,23),(10,23,2,23),(2,23,2,14),(14,14,22,14),(22,14,22,23),(22,23,14,23),(14,23,14,14)],
         'start_left': [(2,4,10,4),(10,4,10,20),(10,20,2,20),(2,20,2,4),(14,4,22,4),(22,4,22,20),(22,20,14,20),(14,20,14,4),(5,10,7,8),(7,8,7,16)],
         'start_right': [(2,4,10,4),(10,4,10,20),(10,20,2,20),(2,20,2,4),(14,4,22,4),(22,4,22,20),(22,20,14,20),(14,20,14,4),(17,10,19,8),(19,8,19,16)],
@@ -203,8 +209,21 @@ QLabel#muted { color: #77808e; }
 QLabel#notice { background: rgba(40, 40, 44, 0.92); color: white; border-radius: 8px; padding: 7px 14px; font-size: 9pt; }
 QLabel#saveState { color: #77808e; font-size: 9pt; padding: 0 6px; }
 QLabel#saveState[unsaved="true"] { color: #d93025; font-weight: 600; }
-QWidget#emptyWorkspace { background: #e9edf3; }
+QWidget#emptyWorkspace, QWidget#recentContent { background: #e9edf3; }
 QLabel#emptyTitle { font-size: 13pt; font-weight: 600; color: #667180; }
+QLabel#recentHeading { font-size: 19pt; font-weight: 650; color: #222c3b; }
+QScrollArea#recentScroll, QScrollArea#recentScroll QWidget#qt_scrollarea_viewport { background: #e9edf3; }
+QToolButton#recentView { padding: 6px 10px; }
+QToolButton#recentView:focus { border-color: @ACCENT@; }
+QToolButton#recentEntry {
+    padding: 0; border-radius: 12px; background: #f8fafc; border: 1px solid #d9e0ea;
+}
+QToolButton#recentEntry:hover { border-color: #aeb9c9; background: #ffffff; }
+QToolButton#recentEntry:focus { border-color: @ACCENT@; }
+QToolButton#recentEntry:pressed { background: @ACCENT_SOFT@; }
+QLabel#recentPreview { background: #edf1f6; border-radius: 6px; }
+QLabel#recentName { font-weight: 600; }
+QLabel#recentPath { font-size: 9pt; color: #5c687b; }
 QLabel#title { font-size: 27pt; font-weight: 650; color: #222c3b; }
 QLabel#eyebrow { color: @ACCENT_TEXT@; font-size: 9pt; font-weight: 600; }
 QLabel#introBrand { color: @ACCENT@; font-size: 13pt; font-weight: 700; }
@@ -221,6 +240,11 @@ QToolButton#pageSidebarToggle {
 QToolButton#pageSidebarToggle:hover { background: #dddddf; }
 QToolButton#pageSidebarToggle:pressed { background: #e0e1e4; }
 QWidget#fullscreenStage { background: #e9edf3; }
+QWidget#loadingSkeleton { background: #e9edf3; }
+QLabel#loadingName { color: #4a5361; font-size: 11pt; font-weight: 600; background: transparent; }
+QFrame#loadingStrip { background: white; border: 1px solid #e2e6ed; border-radius: 12px; }
+QFrame#loadingStrip QLabel { background: transparent; }
+QFrame#loadingStrip QLabel#loadingStage { font-weight: 600; }
 QFrame#fullscreenPanel { background: #f8fafc; border: none; }
 QGroupBox { border: 1px solid #dfe3ea; border-radius: 8px; margin-top: 14px; padding: 15px; }
 QGroupBox::title { subcontrol-origin: margin; left: 13px; padding: 0 5px; }
@@ -279,6 +303,20 @@ QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subc
 QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 22px; border: none; margin: 2px; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("ASSETS/arrow-up.svg"); width: 10px; height: 6px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("ASSETS/arrow-down.svg"); width: 10px; height: 6px; }
+QFrame#tabStrip { background: #e9edf3; border: none; }
+QTabBar#documentTabs { background: transparent; border: none; }
+QTabBar#documentTabs::tab {
+    background: transparent; border: none; border-top-left-radius: 9px; border-top-right-radius: 9px;
+    padding: 7px 8px 8px 12px; margin: 0 1px; min-height: 18px;
+}
+QTabBar#documentTabs::tab:hover { background: #dde2e9; }
+QTabBar#documentTabs::tab:selected { background: #f8fafc; font-weight: 600; }
+QTabBar#documentTabs::close-button { image: url("ASSETS/close.svg"); subcontrol-position: right; border-radius: 5px; margin: 0 0 0 4px; }
+QTabBar#documentTabs::close-button:hover { background: #d5dbe3; }
+QTabBar#documentTabs QToolButton { background: #e9edf3; border: none; border-radius: 6px; padding: 2px; }
+QTabBar#documentTabs QToolButton:hover { background: #dde2e9; }
+QToolButton#newTabButton { border: none; border-radius: 8px; padding: 5px; margin: 0 0 2px 2px; }
+QToolButton#newTabButton:hover { background: #dde2e9; }
 '''.replace('ASSETS',_asset_dir)
 
 for _token, _color in {

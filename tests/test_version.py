@@ -29,3 +29,5 @@ def test_windows_package_versions_match_application():
     assert re.search(r'ADFShell-([\d.]+)\.dll', build).group(1) == __version__
     smoke = (ROOT / 'scripts/test-installer.ps1').read_text(encoding='utf-8-sig')
     assert re.search(r"\$version = '([^']+)'", smoke).group(1) == __version__
+    guide = (ROOT / 'docs/사용안내.html').read_text(encoding='utf-8')
+    assert re.search(r'<footer>XDF ([\d.]+) ·', guide).group(1) == __version__

@@ -132,7 +132,7 @@ class SourceBrowser(QWidget):
         target = QSaveFile(destination)
         progress = QProgressDialog('설치된 소스를 복사하고 있습니다.', '취소', 0, 100, self)
         progress.setWindowTitle('소스 저장')
-        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
         timer = QTimer(progress)

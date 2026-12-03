@@ -348,11 +348,22 @@ def check_ocr_and_loading(window, folder, output):
     timer = QTimer(window)
     timer.setInterval(20)
 
+    def loading_progress(page, data):
+        loading_stages.add(str(data.get('stage', '')))
+        page.grab().save(str(output.with_name(output.stem+'-loading.png')))
+
+    watched = []    # (skeleton, handler) pairs, disconnected when the check ends
+
+    def loading_started(page):
+        # A local load takes milliseconds; polling could miss it, the signal cannot.
+        if all(seen is not page for seen, _ in watched):
+            handler = lambda data: loading_progress(page, data)
+            page.progressed.connect(handler)
+            watched.append((page, handler))
+
+    window.loadingStarted.connect(loading_started)
+
     def capture():
-        loading = window.loading_dialog
-        if loading is not None and loading.isVisible():
-            loading_stages.add(loading.stage.text())
-            loading.grab().save(str(output.with_name(output.stem+'-loading.png')))
         ocr = window.markdown_progress
         if ocr is not None and ocr.isVisible():
             stage = ocr.stage.text()
@@ -418,6 +429,9 @@ def check_ocr_and_loading(window, folder, output):
             markdown_embedded_images=True, markdown_relative_images=True, markdown_dated_names=True)
     finally:
         timer.stop()
+        window.loadingStarted.disconnect(loading_started)
+        for page, handler in watched:
+            page.progressed.disconnect(handler)
         timer.deleteLater()
 
 
@@ -908,18 +922,29 @@ def check_semantic_search(window, folder, output):
     window.show_search()
     assert window.semantic_toggle.isEnabled(), 'Search model missing from the application'
     window.semantic_toggle.setChecked(True)
-    window.search_input.setText('계약 해지 조건')
-    window.run_semantic_search()
-    deadline = time.monotonic()+60
-    while (window.semantic_job is not None or window.semantic_timer.isActive()) and time.monotonic() < deadline:
-        QTest.qWait(50)
-    assert window.search_matches and window.search_matches[0][0] == 1, window.search_count.text()
+
+    def search(query):
+        window.search_input.setText(query)
+        start = time.monotonic()
+        window.run_semantic_search()
+        deadline = start+60
+        while window.semantic_job is not None and time.monotonic() < deadline:
+            QTest.qWait(50)
+        assert window.search_matches and window.search_matches[0][0] == 1, (query, window.search_count.text())
+        return time.monotonic()-start
+
+    # The first search starts the process, loads the model and indexes; the
+    # second, on the same revision, only embeds the query.
+    first = search('계약 해지 조건')
     assert window.current == 1 and window.search_count.text() == f'1 / {len(window.search_matches)}'
     window.grab().save(str(output.with_name(output.stem+'-semantic-search.png')))
+    repeat = search('해약하려면 어떻게 해야 하나요')
+    assert repeat < first, f'Searching again took {repeat:.2f}s, the first search {first:.2f}s'
     window.close_search()
     window.semantic_toggle.setChecked(False)
     window.close_document()
-    return dict(semantic_search=True, semantic_search_bundled_model=True)
+    return dict(semantic_search=True, semantic_search_bundled_model=True,
+                semantic_search_first_seconds=round(first, 2), semantic_search_repeat_seconds=round(repeat, 2))
 
 
 def make_layout_fixture(folder):

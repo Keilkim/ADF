@@ -1,4 +1,4 @@
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import math
 import time
 import pymupdf
@@ -13,11 +13,12 @@ from .theme import ACCENT, ACCENT_TEXT, ACCENT_SOFT, ACCENT_SELECTED, WORKSPACE
 from .text_groups import new_text_box, text_group_at
 from .page_layout import spread_groups
 from .snapping import SnapIndex
+from .skeleton import ShimmerClock, paint_skeleton
+from .tabs import TAB_MIME
+from .raster_cache import PAGE_CACHE_BYTES, PAGE_CACHE_ENTRIES, THUMB_CACHE_BYTES, RasterCache, pixmap_bytes, visible_rows
 
 
 RENDER_OVERSAMPLE = 1.5
-PAGE_CACHE_BYTES = 96 * 1024 * 1024
-THUMB_CACHE_BYTES = 24 * 1024 * 1024
 THUMB_PIXMAP_ROLE = Qt.ItemDataRole.UserRole + 6
 # Pages dragged out of a thumbnail list, as a standalone PDF another XDF window can insert.
 PAGES_MIME = 'application/x-xdf-pages'
@@ -30,16 +31,12 @@ def page_raster(page, scale, clip=None, max_pixels=16_000_000):
     scale = min(scale, math.sqrt(max_pixels / max(1, area)))
     pm = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=bounds,
                          alpha=False, colorspace=pymupdf.csRGB)
-    pixmap = QPixmap.fromImage(QImage(pm.samples, pm.width, pm.height, pm.stride, QImage.Format.Format_RGB888).copy())
+    pixmap = QPixmap.fromImage(QImage(pm.samples_mv, pm.width, pm.height, pm.stride, QImage.Format.Format_RGB888).copy())
     return pixmap, QRectF(pm.x/scale, pm.y/scale, pm.width/scale, pm.height/scale)
 
 
 def page_pixmap(page, scale):
     return page_raster(page, scale)[0]
-
-
-def pixmap_bytes(pm):
-    return pm.width() * pm.height() * max(1, pm.depth() // 8)
 
 
 class PageItem(QGraphicsItem):
@@ -48,6 +45,7 @@ class PageItem(QGraphicsItem):
         self.index = index
         self.rect = QRectF(0, 0, width, height)
         self.pixmap = None
+        self.raster_key = None
         self.pixmap_rect = QRectF(self.rect)
         self.highlights = []
 
@@ -56,14 +54,21 @@ class PageItem(QGraphicsItem):
 
     def paint(self, painter, option, widget=None):
         painter.fillRect(self.rect.translated(2, 3), QColor(0, 0, 0, 22))
-        painter.fillRect(self.rect, Qt.GlobalColor.white)
         if self.pixmap:
+            painter.fillRect(self.rect, Qt.GlobalColor.white)
             painter.save()
             painter.setClipRect(self.rect)
             painter.drawPixmap(self.pixmap_rect, self.pixmap, QRectF(self.pixmap.rect()))
             painter.restore()
         else:
-            painter.setPen(QColor('#a0a8b5'))
+            # Not rendered yet: the placeholder, its sweep shared across the
+            # scene so side-by-side pages move as one.
+            scene = self.scene()
+            span = scene.sceneRect() if scene is not None else self.sceneBoundingRect()
+            offset = self.scenePos().x()
+            paint_skeleton(painter, self.rect, ShimmerClock.instance().phase(),
+                           span.left()-offset, max(1.0, span.width()))
+            painter.setPen(QColor('#b4bcc8'))
             painter.drawText(self.rect, Qt.AlignmentFlag.AlignCenter, str(self.index + 1))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(255, 203, 65, 110))
@@ -300,9 +305,16 @@ class PdfView(QGraphicsView):
     objectSelectionChanged = Signal(object)
     escapeRequested = Signal()
     regionCopied = Signal()
+    # Once per load(): the pages in view are drawn (or could not be), so
+    # slower work such as thumbnails can start without delaying them.
+    renderSettled = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.settle_pending = False
+        # Where the paragraph editor goes when its placement ends; the
+        # window when None.
+        self.editor_home = None
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor(WORKSPACE))
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -326,6 +338,7 @@ class PdfView(QGraphicsView):
         self.text_selection_data = None
         self.text_preview_source = None
         self.text_preview_document = None
+        self.preview_revision = 0
         self.ink_selection = None
         self.object_selection = None
         self.node_editor = None
@@ -334,12 +347,9 @@ class PdfView(QGraphicsView):
         self.shape_style = dict(fill=None, stroke=(0., 0., 0.), width=.5)
         self.shape_draft = None
         self.object_preview_document = None
-        self.object_preview_pixmaps = {}
         self.object_cache = OrderedDict()
         self.ink_preview_document = None
-        self.ink_preview_pixmaps = {}
         self.text_preview_values = None
-        self.text_preview_pixmaps = {}
         self.text_preview_timer = QTimer(self)
         self.text_preview_timer.setSingleShot(True)
         self.text_preview_timer.timeout.connect(self.render_text_preview)
@@ -355,8 +365,14 @@ class PdfView(QGraphicsView):
         self.snap_cache = OrderedDict()
         self.snap_guides = []
         self.snap_page = None
-        self.cache = OrderedDict()
-        self.cache_bytes = 0
+        self.cache = RasterCache(PAGE_CACHE_ENTRIES, PAGE_CACHE_BYTES)
+        # Pages MuPDF could not draw, by (page, preview revision): the scale
+        # of the failure, or None once another scale failed too. Skipped until
+        # the page changes or the document reloads, whatever the region.
+        self.failed_rasters = {}
+        self.render_signature = None
+        self.render_work = deque()
+        self.displayed_pages = set()
         self.selection_start = None
         self.selection_item = None
         self.selected_page = None
@@ -403,9 +419,12 @@ class PdfView(QGraphicsView):
         self.selection_start = None
         self.stamp_ghost = None
         self.selected_page = None
+        self.render_work.clear()
+        self.displayed_pages.clear()
+        self.render_signature = None
         self.scene().clear()
         self.cache.clear()
-        self.cache_bytes = 0
+        self.failed_rasters.clear()
         self.document = document
         self.pages = []
         self.current = min(max(current, 0), max(0, document.page_count-1))
@@ -415,25 +434,71 @@ class PdfView(QGraphicsView):
                 item = PageItem(i, width, height)
                 self.scene().addItem(item)
                 self.pages.append(item)
-            if document.opening_preview and document.opening_preview[0] == document.revision:
-                preview = QPixmap()
-                if preview.loadFromData(document.opening_preview[1]):
-                    self.pages[0].pixmap = preview
-                    self.pages[0].pixmap_rect = QRectF(self.pages[0].rect)
-                document.opening_preview = None
         self.layout_pages()
+        self.settle_pending = bool(self.pages)
         self.goto(self.current)
         self.update_stamp_cursor()
+        if not self.pages:
+            self.sync_shimmer(False)
+            self.renderSettled.emit()
+
+    def settle_render(self):
+        if self.settle_pending:
+            self.settle_pending = False
+            self.renderSettled.emit()
+
+    def sync_shimmer(self, waiting):
+        """Sweep the placeholders only while a page in view waits to be drawn."""
+        clock = ShimmerClock.instance()
+        if waiting and self.isVisible():
+            clock.subscribe(self)
+        else:
+            clock.unsubscribe(self)
+
+    def hideEvent(self, event):
+        self.render_timer.stop()
+        self.render_signature = None
+        self.render_work.clear()
+        # A minimised window comes back as it was, so it keeps its images.
+        # A tab sent to the back keeps them only in the shared reuse cache;
+        # showEvent puts them back before the first paint.
+        if not event.spontaneous():
+            for page in self.displayed_pages:
+                if page.pixmap is None or page.raster_key is None or page.raster_key[3] is not None:
+                    continue    # stale since invalidate_page, or a live preview
+                if page.raster_key[:3] not in self.cache.entries:
+                    self.cache.put(page.raster_key[:3], (page.pixmap, page.pixmap_rect),
+                                   pixmap_bytes(page.pixmap))
+            self.retain_displayed_pages(set())
+        self.sync_shimmer(False)
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        # QGraphicsView re-centres on a centre point it last recorded, which
+        # programmatic scrolling (goto, set_zoom) does not update; a tab
+        # brought back would then jump away from the reading position.
+        horizontal, vertical = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
+        super().showEvent(event)
+        self.horizontalScrollBar().setValue(horizontal)
+        self.verticalScrollBar().setValue(vertical)
+        if self.pages:
+            self.render_visible(cached_only=True)
 
     def invalidate_page(self, index):
         for key in list(self.snap_cache):
             if key[0] == index:
                 del self.snap_cache[key]
         self.clear_snap_guides()
-        for key in list(self.cache):
+        for key in tuple(self.cache):
             if key[0] == index:
-                self.cache_bytes -= pixmap_bytes(self.cache.pop(key)[0])
+                self.cache.discard(key)
+        self.failed_rasters = {key: scale for key, scale in self.failed_rasters.items() if key[0] != index}
+        self.pages[index].raster_key = None
         self.schedule_render()
+
+    @property
+    def cache_bytes(self):
+        return self.cache.byte_count
 
     def snap_index(self, page_item):
         exclusion = (tuple(self.text_selection_data['bbox'])
@@ -809,25 +874,38 @@ class PdfView(QGraphicsView):
         self.schedule_render()
 
     def schedule_render(self, *args):
-        if not self.render_timer.isActive():
+        self.render_signature = None
+        if self.isVisible() and not self.render_timer.isActive():
             self.render_timer.start(12)
 
-    def render_visible(self):
-        if not self.document or not self.document.doc:
-            return
-        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+    def retain_displayed_pages(self, visible):
+        for page in self.displayed_pages - visible:
+            page.pixmap = None
+            page.raster_key = None
+            page.update()
+        self.displayed_pages.intersection_update(visible)
+
+    def plan_render(self, visible, scale, previews):
         nearby = visible.adjusted(0, -100, 0, 100)
-        targets = [p for p in self.pages if p.isVisible() and p.sceneBoundingRect().intersects(nearby)]
-        if targets:
-            center = visible.center()
-            distances = {p.index: abs(p.sceneBoundingRect().center().y()-center.y()) for p in targets}
-            nearest = min(distances.values())
-            current = self.current if self.current in distances and distances[self.current] <= nearest+1 else min(distances,key=distances.get)
+        targets = [p for p in self.scene().items(nearby, Qt.ItemSelectionMode.IntersectsItemBoundingRect)
+                   if isinstance(p, PageItem)]
+        on_screen = {p for p in targets if p.sceneBoundingRect().intersects(visible)}
+        self.retain_displayed_pages(on_screen)
+        center = visible.center()
+        distances = {p: abs(p.sceneBoundingRect().center().y() - center.y()) for p in targets}
+        if on_screen:
+            nearest = min(on_screen, key=lambda p: (distances[p], p.index))
+            previous = self.pages[self.current]
+            current = self.current if previous in on_screen and distances[previous] <= distances[nearest]+1 else nearest.index
             if current != self.current and self.mode not in ('single', 'spread'):
                 self.current = current
                 self.pageChanged.emit(current)
-        scale = self.transform().m11() * self.viewport().devicePixelRatioF() * RENDER_OVERSAMPLE
+        targets.sort(key=lambda p: (p not in on_screen, p.index not in previews, distances[p], p.index))
+        self.render_work.clear()
         for p in targets:
+            failed = (p.index, self.preview_revision if p.index in previews else None)
+            if failed in self.failed_rasters and self.failed_rasters[failed] in (None, scale):
+                continue
             clip = None
             if p.rect.width() * p.rect.height() * scale * scale > 8_000_000:
                 # Zoomed documents / large drawing sheets only need the visible
@@ -838,61 +916,117 @@ class PdfView(QGraphicsView):
                 clip = pymupdf.Rect(math.floor(local.left()/step)*step-step,
                                     math.floor(local.top()/step)*step-step,
                                     math.ceil(local.right()/step)*step+step,
-                                    math.ceil(local.bottom()/step)*step+step) & self.document.doc[p.index].rect
+                                    math.ceil(local.bottom()/step)*step+step) & pymupdf.Rect(
+                                        0, 0, p.rect.width(), p.rect.height())
                 if clip.is_empty:
                     continue
             region = tuple(clip) if clip is not None else None
             key = (p.index, scale, region)
-            if self.object_selection is not None and p.index == self.object_selection.index and self.object_preview_document is not None:
+            if p in on_screen or p.index not in previews:
+                self.render_work.append((p, key, p in on_screen))
+        # Everything planned fits the reuse cache, so drawing the last page
+        # never evicts the first; the byte budget still bounds memory.
+        self.cache.entry_limit = max(PAGE_CACHE_ENTRIES, len(self.render_work))
+
+    def render_visible(self, cached_only=False):
+        """Draw the planned pages one per turn of the event loop. With
+        `cached_only`, only put back images the reuse cache already holds."""
+        self.render_timer.stop()
+        if not self.isVisible() or not self.document or not self.document.doc:
+            self.sync_shimmer(False)
+            return
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        scale = self.transform().m11() * self.viewport().devicePixelRatioF() * RENDER_OVERSAMPLE
+        previews = {}
+        if self.text_preview_document is not None:
+            previews[self.text_page] = self.text_preview_document
+        if self.ink_preview_document is not None:
+            previews[self.ink_selection.index] = self.ink_preview_document
+        if self.object_preview_document is not None:
+            previews[self.object_selection.index] = self.object_preview_document
+        signature = (visible, scale, self.preview_revision, tuple(previews))
+        if self.render_signature != signature:
+            self.render_signature = signature
+            self.plan_render(visible, scale, previews)
+        uncached = deque()
+        while self.render_work:
+            p, key, display = self.render_work.popleft()
+            preview = previews.get(p.index)
+            raster_key = (*key, self.preview_revision if preview is not None else None)
+            if display and p.pixmap is not None and p.raster_key == raster_key:
+                continue
+            raster = self.cache.get(key) if preview is None else None
+            rendered = raster is None
+            if rendered and cached_only:
+                if display and p.pixmap is None and preview is None:
+                    # Show this page's image at another scale, as during a
+                    # zoom, until the exact one is drawn after the first paint.
+                    stand_in = self.stand_in_raster(p, scale, visible)
+                    if stand_in is not None:
+                        (p.pixmap, p.pixmap_rect), p.raster_key = stand_in
+                        self.displayed_pages.add(p)
+                        p.update()
+                uncached.append((p, key, display))
+                continue
+            failure = None
+            if rendered:
+                source = self.document.doc if preview is None else preview
+                clip = None if key[2] is None else pymupdf.Rect(key[2])
                 try:
-                    preview_key = (scale, region)
-                    if preview_key not in self.object_preview_pixmaps:
-                        self.object_preview_pixmaps = {preview_key: page_raster(self.object_preview_document[0], scale, clip)}
-                    p.pixmap, p.pixmap_rect = self.object_preview_pixmaps[preview_key]
-                    p.update()
+                    raster = page_raster(source[p.index if preview is None else 0], scale, clip)
                 except Exception as error:
-                    self.renderError.emit(str(error))
-                continue
-            if self.ink_selection is not None and p.index == self.ink_selection.index and self.ink_preview_document is not None:
-                try:
-                    preview_key = (scale, region)
-                    if preview_key not in self.ink_preview_pixmaps:
-                        self.ink_preview_pixmaps = {preview_key: page_raster(self.ink_preview_document[0], scale, clip)}
-                    p.pixmap, p.pixmap_rect = self.ink_preview_pixmaps[preview_key]
-                    p.update()
-                except Exception as error:
-                    self.renderError.emit(str(error))
-                continue
-            if p.index == self.text_page and self.text_preview_document is not None:
-                try:
-                    preview_key = (scale, region)
-                    if preview_key not in self.text_preview_pixmaps:
-                        self.text_preview_pixmaps = {preview_key: page_raster(self.text_preview_document[0], scale, clip)}
-                    p.pixmap, p.pixmap_rect = self.text_preview_pixmaps[preview_key]
-                    p.update()
-                except Exception as e:
-                    self.textPreviewError.emit(str(e))
-                continue
-            if key not in self.cache:
-                try:
-                    raster = page_raster(self.document.doc[p.index], scale, clip)
-                    self.cache[key] = raster
-                    self.cache_bytes += pixmap_bytes(raster[0])
-                    p.pixmap, p.pixmap_rect = raster
-                    p.update()
-                    while len(self.cache) > 18 or self.cache_bytes > PAGE_CACHE_BYTES:
-                        oldkey, old = self.cache.popitem(last=False)
-                        self.cache_bytes -= pixmap_bytes(old[0])
-                        if self.pages[oldkey[0]].pixmap is old[0]:
-                            self.pages[oldkey[0]].pixmap = None
-                            self.pages[oldkey[0]].update()
+                    # Leave this page out until it changes, and go on with
+                    # the pages after it. Another scale may try it once more.
+                    failed = (p.index, raster_key[3])
+                    self.failed_rasters = {k: v for k, v in self.failed_rasters.items()
+                                           if k[1] is None or k[1] == self.preview_revision}
+                    self.failed_rasters[failed] = None if failed in self.failed_rasters else scale
+                    signal = self.textPreviewError if source is self.text_preview_document else self.renderError
+                    failure = signal, str(error)
+                    raster = None
+                if raster is not None and preview is None:
+                    self.cache.put(key, raster, pixmap_bytes(raster[0]))
+            if display and raster is not None:
+                p.pixmap, p.pixmap_rect = raster
+                p.raster_key = raster_key
+                self.displayed_pages.add(p)
+                p.update()
+            if rendered:
+                if self.render_work:
                     self.render_timer.start(0)
-                except Exception as e:
-                    self.renderError.emit(str(e))
+                    self.sync_shimmer(any(visible and page.pixmap is None for page, _, visible in self.render_work))
+                else:
+                    self.sync_shimmer(False)
+                    self.settle_render()
+                # Last, as a handler may change what is planned.
+                if failure is not None:
+                    failure[0].emit(failure[1])
                 return
-            p.pixmap, p.pixmap_rect = self.cache[key]
-            self.cache.move_to_end(key)
-            p.update()
+        if uncached:
+            # The rest is drawn after the first paint.
+            self.render_work = uncached
+            self.render_timer.start(12)
+            self.sync_shimmer(any(visible and page.pixmap is None for page, _, visible in uncached))
+            return
+        self.sync_shimmer(False)
+        self.settle_render()
+
+    def stand_in_raster(self, page, scale, visible):
+        """The reuse cache's image of `page` nearest to `scale` that covers
+        the part in view, with its raster key, or None."""
+        shown = page.mapRectFromScene(visible).intersected(page.rect)
+        best = None
+        for key in self.cache:
+            if key[0] != page.index or key[1] == scale:
+                continue
+            if key[2] is not None and not QRectF(QPointF(*key[2][:2]), QPointF(*key[2][2:])).contains(shown):
+                continue
+            distance = abs(math.log(key[1] / scale))
+            if best is None or distance < best[0]:
+                best = distance, key
+        if best is None:
+            return None
+        return self.cache.get(best[1]), (*best[1], None)
 
     def event(self, event):
         result = super().event(event)
@@ -1011,19 +1145,25 @@ class PdfView(QGraphicsView):
         return True
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()   # a dragged tab belongs to the window around the view
+        elif event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
             super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+        elif event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+        elif event.mimeData().hasUrls():
             paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().lower().endswith('.pdf')]
             if paths:
                 self.filesDropped.emit(paths)
@@ -1467,7 +1607,7 @@ class PdfView(QGraphicsView):
             below.close()
             raise
         self.object_preview_document = below
-        self.object_preview_pixmaps.clear()
+        self.preview_revision += 1
         self.object_above = QGraphicsPixmapItem(pixmap, self.pages[selection.index])
         self.object_above.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self.object_above.setOffset(0, 0)
@@ -1485,7 +1625,6 @@ class PdfView(QGraphicsView):
         if self.object_preview_document is not None:
             self.object_preview_document.close()
             self.object_preview_document = None
-        self.object_preview_pixmaps.clear()
         self.schedule_render()
 
     def object_double_clicked(self, scene_pos):
@@ -1568,7 +1707,7 @@ class PdfView(QGraphicsView):
             self.ink_selection = InkSelection(self, self.pages[index], xref)
             self.ink_selection.committed.connect(self.inkTransformed.emit)
             self.ink_preview_document = preview
-            self.ink_preview_pixmaps.clear()
+            self.preview_revision += 1
             self.render_visible()
         except Exception:
             preview.close()
@@ -1586,7 +1725,6 @@ class PdfView(QGraphicsView):
         if self.ink_preview_document is not None:
             self.ink_preview_document.close()
             self.ink_preview_document = None
-        self.ink_preview_pixmaps.clear()
         self.schedule_render()
 
     def clear_region_selection(self):
@@ -1763,7 +1901,7 @@ class PdfView(QGraphicsView):
             if self.text_preview_document is not None:
                 self.text_preview_document.close()
             self.text_preview_document = preview
-            self.text_preview_pixmaps.clear()
+            self.preview_revision += 1
             preview = None
             self.render_visible()
         except Exception as e:
@@ -1781,10 +1919,9 @@ class PdfView(QGraphicsView):
         self.text_preview_source = None
         self.text_preview_values = None
         self.text_selection_data = None
-        self.text_preview_pixmaps.clear()
         if self.text_placement:
             try:
-                self.text_placement.detach_editor(self.window())
+                self.text_placement.detach_editor(self.editor_home or self.window())
                 self.scene().removeItem(self.text_placement)
                 self.text_placement.deleteLater()
             except RuntimeError:
@@ -1817,10 +1954,13 @@ class ThumbnailDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(ACCENT_SOFT))
             painter.drawRoundedRect(body.adjusted(5, 3, -5, -3), 12, 12)
         painter.fillRect(page.translated(1, 2), QColor(0, 0, 0, 24))
-        painter.fillRect(page, Qt.GlobalColor.white)
         pm = index.data(THUMB_PIXMAP_ROLE)
         if isinstance(pm, QPixmap) and not pm.isNull():
+            painter.fillRect(page, Qt.GlobalColor.white)
             painter.drawPixmap(page, pm, QRectF(pm.rect()))
+        else:
+            # Not rendered yet; one sweep crosses the whole rail.
+            paint_skeleton(painter, page, ShimmerClock.instance().phase(), 0.0, max(1.0, float(view.viewport().width())))
         if selected and not hovered:
             outline = QColor(ACCENT)
             outline.setAlpha(110)
@@ -1892,22 +2032,69 @@ class ThumbnailList(QListWidget):
         self.insert_button.clicked.connect(self.request_insertion)
         self.document = None
         self.mixed_orientation = False
-        self.cache = OrderedDict()
-        self.cache_bytes = 0
+        self.cache = RasterCache(48, THUMB_CACHE_BYTES)
+        self.displayed_rows = set()
         self.layout_signature = None
         self.drop_y = None
         self.drop_line = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.render_visible)
-        self.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(15))
+        self.verticalScrollBar().valueChanged.connect(self.schedule_render)
+        # Thumbnails of a new document wait for the page view's first pages
+        # (see follow_view), or this long at most.
+        self.render_source = None
+        self.settle_fallback = QTimer(self)
+        self.settle_fallback.setSingleShot(True)
+        self.settle_fallback.setInterval(60)
+        self.settle_fallback.timeout.connect(self.start_rendering)
+
+    def follow_view(self, view):
+        """Render after `view` has drawn the pages it shows for the same document."""
+        if self.render_source is not None:
+            self.render_source.renderSettled.disconnect(self.view_settled)
+        self.render_source = view
+        if view is not None:
+            view.renderSettled.connect(self.view_settled)
+
+    def view_settled(self):
+        if self.settle_fallback.isActive():
+            self.start_rendering()
+
+    def start_rendering(self):
+        self.settle_fallback.stop()
+        if self.isVisible():
+            self.timer.start(0)
+
+    def schedule_render(self, *_):
+        if self.isVisible() and not self.settle_fallback.isActive():
+            self.timer.start(15)
+
+    def sync_shimmer(self, waiting):
+        clock = ShimmerClock.instance()
+        if waiting and self.isVisible():
+            clock.subscribe(self)
+        else:
+            clock.unsubscribe(self)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        self.settle_fallback.stop()
+        self.retain_displayed_rows(set())
+        self.sync_shimmer(False)
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.count():
+            self.schedule_render()
 
     def load(self, document, current=0):
         self.set_hover_slot(None)
         self.blockSignals(True)
+        self.displayed_rows.clear()
         self.clear()
         self.cache.clear()
-        self.cache_bytes = 0
         self.document = document
         self.layout_signature = None
         sizes = [document.page_size(i) for i in range(document.page_count)]
@@ -1920,39 +2107,63 @@ class ThumbnailList(QListWidget):
         if self.count():
             self.setCurrentRow(min(current, self.count()-1))
         self.blockSignals(False)
-        self.timer.start(0)
+        self.timer.stop()
+        source = self.render_source
+        if self.isVisible() and source is not None and source.document is document and source.settle_pending:
+            # The first page the person looks at comes before the rail.
+            self.settle_fallback.start()
+        else:
+            self.start_rendering()
+        self.sync_shimmer(bool(self.count()))
 
     def invalidate_page(self, index):
-        if index in self.cache:
-            self.cache_bytes -= pixmap_bytes(self.cache.pop(index))
-        self.timer.start(0)
+        self.cache.discard(index)
+        self.displayed_rows.discard(index)
+        item = self.item(index)
+        if item is not None:
+            item.setData(THUMB_PIXMAP_ROLE, None)
+        self.schedule_render()
+
+    def retain_displayed_rows(self, rows):
+        for row in self.displayed_rows - rows:
+            item = self.item(row)
+            if item is not None:
+                item.setData(THUMB_PIXMAP_ROLE, None)
+        self.displayed_rows.intersection_update(rows)
 
     def render_visible(self):
-        if not self.document or not self.document.doc:
+        if not self.isVisible() or not self.document or not self.document.doc:
+            self.sync_shimmer(False)
             return
         self.update_thumbnail_layout()
-        viewport = self.viewport().rect().adjusted(0, -180, 0, 180)
-        for row in range(self.count()):
+        viewport = self.viewport().rect()
+        rows = list(visible_rows(self, viewport.adjusted(0, -180, 0, 180)))
+        self.retain_displayed_rows(set(rows))
+        rows.sort(key=lambda row: not self.visualItemRect(self.item(row)).intersects(viewport))
+        for row in rows:
             item = self.item(row)
             index = item.data(Qt.ItemDataRole.UserRole)
-            if self.visualItemRect(item).intersects(viewport) and index not in self.cache:
-                try:
+            if row in self.displayed_rows:
+                continue
+            pm = self.cache.get(index)
+            rendered = pm is None
+            try:
+                if rendered:
                     page = self.document.doc[index]
                     rect = self.thumbnail_rect(row)
                     pm = page_pixmap(page, rect.width()/page.rect.width * self.viewport().devicePixelRatioF() * RENDER_OVERSAMPLE)
-                    item.setData(THUMB_PIXMAP_ROLE, pm)
-                    self.cache[index] = pm
-                    self.cache_bytes += pixmap_bytes(pm)
-                    while len(self.cache) > 48 or self.cache_bytes > THUMB_CACHE_BYTES:
-                        old_index, old_pm = self.cache.popitem(last=False)
-                        self.cache_bytes -= pixmap_bytes(old_pm)
-                        self.item(old_index).setData(THUMB_PIXMAP_ROLE, None)
-                    self.timer.start(0)
-                except Exception as e:
-                    self.renderError.emit(str(e))
+                    self.cache.put(index, pm, pixmap_bytes(pm))
+                item.setData(THUMB_PIXMAP_ROLE, pm)
+                self.displayed_rows.add(row)
+            except Exception as e:
+                self.sync_shimmer(False)
+                self.renderError.emit(str(e))
                 return
-            if index in self.cache and self.visualItemRect(item).intersects(viewport):
-                self.cache.move_to_end(index)
+            if rendered and len(self.displayed_rows) < len(rows):
+                self.timer.start(0)
+                self.sync_shimmer(True)
+                return
+        self.sync_shimmer(False)
 
     def thumbnail_size(self, row):
         width = self.THUMB_WIDTH
@@ -2007,10 +2218,8 @@ class ThumbnailList(QListWidget):
         invalidate = old_signature is None or old_signature[1] != signature[1]
         if invalidate:
             self.cache.clear()
-            self.cache_bytes = 0
+            self.retain_displayed_rows(set())
         for row in range(self.count()):
-            if invalidate:
-                self.item(row).setData(THUMB_PIXMAP_ROLE, None)
             self.item(row).setSizeHint(self.row_size(row))
         self.doItemsLayout()
         self.position_insert_button()
@@ -2204,6 +2413,9 @@ class ThumbnailList(QListWidget):
         return self.count()
 
     def dropEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()   # a dragged tab is no page or file
+            return
         target = self.insertion_index_at(event.position())
         self.drag_active = False
         self.drop_y = None
@@ -2238,6 +2450,9 @@ class ThumbnailList(QListWidget):
             self.reordered.emit(order)
 
     def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+            return
         self.drag_active = True
         self.set_hover_slot(None)
         if event.mimeData().hasUrls():
@@ -2248,6 +2463,9 @@ class ThumbnailList(QListWidget):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+            return
         self.drag_active = True
         self.set_hover_slot(None)
         item = self.itemAt(event.position().toPoint())
@@ -2290,7 +2508,7 @@ class ThumbnailList(QListWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.update_thumbnail_layout()
-        self.timer.start(0)
+        self.schedule_render()
 
     def event(self, event):
         result = super().event(event)

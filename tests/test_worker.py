@@ -161,13 +161,17 @@ class WorkerTests(unittest.TestCase):
             'defer_publish':True})
         process = subprocess.Popen(self.command+[str(request)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+        # Wait for a finished part, not the hidden .adf-*.pdf a save writes
+        # first: that one is renamed away between two directory listings.
+        def staged():
+            return [path for path in request.parent.glob('exports-*/*.pdf') if not path.name.startswith('.')]
         try:
             deadline = time.monotonic()+20
             while time.monotonic()<deadline and process.poll() is None:
-                if list(request.parent.glob('exports-*/*.pdf')):
+                if staged():
                     break
                 time.sleep(.01)
-            self.assertTrue(list(request.parent.glob('exports-*/*.pdf')),'Worker did not start staging PDFs')
+            self.assertTrue(staged(),'Worker did not start staging PDFs')
             _kill_worker_process_tree(process.pid)
             process.wait(timeout=10)
         finally:

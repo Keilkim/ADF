@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .raster_cache import visible_rows
+
 
 PDF_FILTER = "PDF 문서 (*.pdf)"
 
@@ -118,14 +120,16 @@ class ThumbnailList(QListWidget):
         self.setAccessibleName("PDF 페이지 선택")
         self.setMinimumHeight(220)
         self._rendered: set[int] = set()
+        self._typed_from: set[int] = set()
+        self._reveal_on_show: int | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._render_visible)
         blank = QPixmap(100, 140)
         blank.fill(QColor("#f1f2f5"))
-        icon = QIcon(blank)
+        self.placeholder = QIcon(blank)
         for index in range(document.page_count):
-            item = QListWidgetItem(icon, f"{index + 1} 페이지")
+            item = QListWidgetItem(self.placeholder, f"{index + 1} 페이지")
             item.setData(Qt.ItemDataRole.UserRole, index)
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.addItem(item)
@@ -136,13 +140,61 @@ class ThumbnailList(QListWidget):
     def selected_pages(self) -> list[int]:
         return sorted(item.data(Qt.ItemDataRole.UserRole) for item in self.selectedItems())
 
+    def select_pages(self, pages, reveal=False, half_typed=False):
+        """Select page indexes without signals; a typed range scrolls to its new pages.
+
+        ``half_typed`` marks the empty selection of an unfinished range ("900-"):
+        the next range is compared with the selection before it, so finishing the
+        range does not count every page as new again. An empty or cleared field
+        forgets it, so typing "900" afterwards still moves there.
+        """
+        pages = set(pages)
+        previous = set(self.selected_pages) or self._typed_from
+        self._typed_from = previous if half_typed else set()
+        with QSignalBlocker(self):
+            for index in range(self.count()):
+                self.item(index).setSelected(index in pages)
+        if not reveal or not pages or pages == previous:
+            return
+        # Typing "900" moves there so the visible-only renderer draws the new place
+        # first; a selection already on screen (or echoed from a click) stays put.
+        shown = set(visible_rows(self, self.viewport().rect())) if self.isVisible() else set()
+        target = min(pages - previous - shown, default=None)
+        if target is None and not pages & shown:
+            target = min(pages)
+        if target is None:
+            return
+        if self.isVisible():
+            self._reveal_on_show = None
+            self.scrollToItem(self.item(target))
+        else:
+            # Rows are not laid out before the first show; move there on showing.
+            self._reveal_on_show = target
+
+    def clearSelection(self):
+        self._typed_from = set()
+        super().clearSelection()
+
     def _schedule(self, *_):
-        if not self._timer.isActive():
+        if self.isVisible() and not self._timer.isActive():
             self._timer.start(0)
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._reveal_preselected()
         self._schedule()
+
+    def _reveal_preselected(self):
+        """Scroll to a page chosen before the dialog opened (e.g. the viewer's page 900)."""
+        target, self._reveal_on_show = self._reveal_on_show, None
+        if not target or not self.item(target).isSelected():
+            return  # nothing chosen, or page 1, which already opens at the top
+        # Batched layout places far rows only after several event turns, so lay
+        # every row out once; the first render turn then draws the page itself.
+        self.setLayoutMode(QListView.LayoutMode.SinglePass)
+        self.doItemsLayout()
+        self.setLayoutMode(QListView.LayoutMode.Batched)
+        self.scrollToItem(self.item(target), QAbstractItemView.ScrollHint.PositionAtTop)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -150,25 +202,32 @@ class ThumbnailList(QListWidget):
 
     def hideEvent(self, event):
         self._timer.stop()
+        self._retain_rows(set())
         super().hideEvent(event)
+
+    def _retain_rows(self, rows):
+        for index in self._rendered - rows:
+            item = self.item(index)
+            item.setIcon(self.placeholder)
+            item.setToolTip("")
+        self._rendered.intersection_update(rows)
 
     def _render_visible(self):
         if not self.isVisible() or self.document.is_closed:
             return
-        viewport = self.viewport().rect().adjusted(0, -180, 0, 180)
-        done = 0
-        for index in range(self.count()):
-            if index in self._rendered or not viewport.intersects(self.visualItemRect(self.item(index))):
-                continue
+        viewport = self.viewport().rect()
+        rows = list(visible_rows(self, viewport.adjusted(0, -180, 0, 180)))
+        self._retain_rows(set(rows))
+        pending = [row for row in rows if row not in self._rendered]
+        pending.sort(key=lambda row: not viewport.intersects(self.visualItemRect(self.item(row))))
+        for index in pending[:3]:
             try:
                 self.item(index).setIcon(QIcon(pdf_pixmap(self.document[index], 116, 150)))
             except Exception:
                 self.item(index).setToolTip("이 페이지의 미리보기를 만들 수 없습니다.")
             self._rendered.add(index)
-            done += 1
-            if done == 3:
-                self._timer.start(0)
-                break
+        if len(pending) > 3:
+            self._timer.start(0)
 
 
 class FileList(QTreeWidget):
@@ -777,7 +836,7 @@ class SplitDialog(QDialog):
         self.buttons = _buttons(self, '다른 이름으로 저장…' if extract else "저장 폴더 선택…")
         layout.addWidget(self.buttons)
         self.mode.currentIndexChanged.connect(self._update)
-        self.range_input.textChanged.connect(self._update)
+        self.range_input.textChanged.connect(self._range_typed)
         self.chunk_size.valueChanged.connect(self._update)
         self.remaining.toggled.connect(self._update)
         self.thumbnails.itemSelectionChanged.connect(self._selection_changed)
@@ -826,7 +885,10 @@ class SplitDialog(QDialog):
             return [list(dict.fromkeys(page for group in groups for page in group))]
         return groups
 
-    def _update(self, *_):
+    def _range_typed(self, *_):
+        self._update(reveal=True)
+
+    def _update(self, *_, reveal=False):
         ranged = self.mode.currentData() in ("range", "ranges")
         self.range_input.setEnabled(ranged)
         self.chunk_size.setEnabled(self.mode.currentData() == "chunks")
@@ -834,9 +896,7 @@ class SplitDialog(QDialog):
         try:
             groups = self._get_groups()
             chosen = {page for group in groups for page in group}
-            with QSignalBlocker(self.thumbnails):
-                for index in range(self.thumbnails.count()):
-                    self.thumbnails.item(index).setSelected(index in chosen)
+            self.thumbnails.select_pages(chosen, reveal=reveal and ranged)
             self.selection_label.setText(f"{len(chosen):,}페이지 선택")
             rest = self.document.page_count - len(chosen)
             extra = 1 if ranged and self.remaining.isChecked() and rest else 0
@@ -844,8 +904,7 @@ class SplitDialog(QDialog):
                                  f"PDF {len(groups) + extra:,}개를 만듭니다. 파일명에 페이지 번호가 자동으로 붙습니다.")
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
         except ValueError as exc:
-            with QSignalBlocker(self.thumbnails):
-                self.thumbnails.clearSelection()
+            self.thumbnails.select_pages((), half_typed=bool(self.range_input.text().strip()))
             self.selection_label.setText("선택된 페이지 없음")
             self.summary.setText(str(exc))
             self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -1706,15 +1765,16 @@ class MergePageRangeDialog(PagePickerDialog):
     def _range_changed(self, *_):
         from .document import parse_ranges
 
+        text = self.range_input.text()
+        half_typed = False
         try:
-            pages = {page for group in parse_ranges(self.range_input.text(), self.doc.page_count) for page in group}
+            pages = {page for group in parse_ranges(text, self.doc.page_count) for page in group}
             self.range_error.clear()
         except ValueError as exc:
             pages = set()
+            half_typed = bool(text.strip())
             self.range_error.setText(str(exc))
-        with QSignalBlocker(self.thumbnails):
-            for index in range(self.thumbnails.count()):
-                self.thumbnails.item(index).setSelected(index in pages)
+        self.thumbnails.select_pages(pages, reveal=True, half_typed=half_typed)
         self._update()
 
     def _selection_changed(self):
