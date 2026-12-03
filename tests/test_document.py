@@ -687,11 +687,16 @@ class DocumentTests(unittest.TestCase):
         def entries(path):
             lines = subprocess.run(["icacls", str(path)], capture_output=True).stdout.decode("mbcs", "replace").splitlines()
             return sorted([lines[0][len(str(path)):].strip()] + [line.strip() for line in lines[1:] if line.startswith(" ")])
+        # The access any file saved in that folder gets, whether the folder
+        # passes entries on (a user folder) or not (a CI runner's TEMP).
+        reference = self.root / "reference.pdf"
+        reference.write_bytes(b"%PDF-1.7\n")
         output = self.root / "compressed.pdf"
         compress_pdf(self.model, output, mode="images", dpi=72)
-        expected = entries(self.source)
-        self.assertTrue(expected and all("(I)" in entry for entry in expected), expected)
+        expected = entries(reference)
+        self.assertTrue(expected, expected)
         self.assertEqual(entries(output), expected)
+        self.assertNotEqual(entries(output), ["OWNER RIGHTS:(OI)(CI)(F)"])
 
     def test_a0_raster_at_300_dpi_keeps_resolution_and_placement(self):
         a0 = pymupdf.paper_rect("a0")
@@ -729,7 +734,7 @@ class DocumentTests(unittest.TestCase):
         failures = [
             ("candidate save", patch.object(pymupdf.Document, "save", fail_candidate), RuntimeError),
             ("publish", patch("adf.document.os.link", side_effect=OSError("simulated publish error")), OSError),
-            ("access", patch("adf.document.inherit_folder_access", side_effect=OSError("simulated ACL error")), OSError),
+            ("copy", patch("adf.document.shutil.copyfileobj", side_effect=OSError("simulated copy error")), OSError),
         ]
         for name, failure, kind in failures:
             with self.subTest(name), failure, self.assertRaises(kind):

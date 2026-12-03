@@ -74,34 +74,6 @@ def restrict_worker_directory(folder):
         kernel.LocalFree(descriptor)
 
 
-def inherit_folder_access(path):
-    """Replace a file's own ACL with the one its folder passes on.
-
-    A result created in a private folder and linked into place keeps that
-    folder's owner-only ACL; other saves create their file in the destination.
-    """
-    if os.name != 'nt':
-        return
-    import ctypes
-    from ctypes import wintypes
-
-    security = ctypes.WinDLL('advapi32', use_last_error=True)
-    security.InitializeAcl.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD]
-    security.InitializeAcl.restype = wintypes.BOOL
-    security.SetNamedSecurityInfoW.argtypes = [
-        wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-        ctypes.c_void_p, ctypes.c_void_p]
-    security.SetNamedSecurityInfoW.restype = wintypes.DWORD
-    acl = (wintypes.DWORD * 2)()  # an ACL header, no entries
-    if not security.InitializeAcl(acl, ctypes.sizeof(acl), 2):
-        raise ctypes.WinError(ctypes.get_last_error())
-    # DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION on
-    # SE_FILE_OBJECT: no explicit entries, every entry inherited from the folder.
-    error = security.SetNamedSecurityInfoW(str(path), 1, 0x20000004, None, None, acl, None)
-    if error:
-        raise ctypes.WinError(error)
-
-
 WORKING_PREFIX = 'adf-pdf-'
 STALE_WORKING_SECONDS = 24 * 60 * 60
 _stale_sweep_lock = Lock()

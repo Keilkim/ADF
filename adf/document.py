@@ -23,7 +23,7 @@ from typing import Iterable, Iterator
 import pymupdf
 
 from .ink_history import InkChange, edit_ink
-from .private_files import WorkingPdf, inherit_folder_access, reserve_pdf_bytes, restrict_worker_directory
+from .private_files import WorkingPdf, reserve_pdf_bytes, restrict_worker_directory
 
 
 MM_TO_PT = 72 / 25.4
@@ -1564,16 +1564,18 @@ def compress_pdf(doc_or_bytes, output: str | Path, mode: str = "images", dpi: in
                 candidate_path.unlink()
             if target_bytes is None or best_size <= target_bytes:
                 break
-        with best_path.open("r+b") as file:
-            os.fsync(file.fileno())
-        os.link(best_path, target)
+        # A link to the candidate would keep the private folder's owner-only
+        # ACL. Copy it into a file created in the destination, which gets
+        # that folder's access as any other save does, then link that.
+        fd, temporary = tempfile.mkstemp(prefix=".adf-", suffix=".pdf", dir=target.parent)
         try:
-            # The link shares the private folder's owner-only ACL; give the
-            # result the access its own folder grants, as any other save has.
-            inherit_folder_access(target)
-        except BaseException:
-            target.unlink(missing_ok=True)
-            raise
+            with os.fdopen(fd, "wb") as published, best_path.open("rb") as chosen:
+                shutil.copyfileobj(chosen, published, 1024 * 1024)
+                published.flush()
+                os.fsync(published.fileno())
+            os.link(temporary, target)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
         return {"original_size": original_size, "output_size": best_size,
                 "target_met": target_bytes is None or best_size <= target_bytes,
                 "dpi": best_settings[0], "quality": best_settings[1], "path": str(target)}
