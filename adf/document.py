@@ -16,10 +16,14 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 from typing import Iterable, Iterator
 
 import pymupdf
+
+from .ink_history import InkChange, edit_ink
+from .private_files import WorkingPdf, inherit_folder_access, reserve_pdf_bytes, restrict_worker_directory
 
 
 MM_TO_PT = 72 / 25.4
@@ -76,13 +80,17 @@ class PasswordRequired(ValueError):
         super().__init__("암호가 맞지 않습니다." if incorrect else "PDF 암호를 입력해 주세요.")
 
 
-def _open_pdf(source: str | Path | bytes | bytearray | memoryview, password: str | None = None) -> pymupdf.Document:
+def _open_pdf(source: str | Path | bytes | bytearray | memoryview, password: str | None = None,
+              *, file_backed=False) -> pymupdf.Document:
     # Reading into memory releases the source file handle, allowing an atomic
     # replace on Windows while the document remains open in the application.
     # PyMuPDF reads a memoryview in place; bytes and bytearray it copies.
     in_memory = isinstance(source, (bytes, bytearray, memoryview))
-    data = source if in_memory else Path(source).read_bytes()
-    doc = pymupdf.open(stream=data, filetype="pdf")
+    if file_backed:
+        doc = pymupdf.open(str(source), filetype="pdf")
+    else:
+        data = source if in_memory else Path(source).read_bytes()
+        doc = pymupdf.open(stream=data, filetype="pdf")
     try:
         if not doc.is_pdf:
             raise ValueError("표준 PDF 파일을 선택해 주세요.")
@@ -99,6 +107,24 @@ def _open_pdf(source: str | Path | bytes | bytearray | memoryview, password: str
     except BaseException:
         doc.close()
         raise
+
+
+def _hide_working_path(error: Exception, working: WorkingPdf, path) -> Exception:
+    """A new error that names the person's file, not the private copy MuPDF opened."""
+    return _hide_private_path(error, working.path, Path(working.directory.name).name, path)
+
+
+def _hide_private_path(error: Exception, private: Path, folder: str, path) -> Exception:
+    """A new error with `private` (a file in the private `folder`) replaced by `path`."""
+    text = str(error)
+    for form in (str(private).replace("\\", "\\\\"), str(private), private.as_posix()):
+        text = text.replace(form, str(path))
+    if folder in text:
+        text = f"PDF를 열지 못했습니다: {Path(path).name}"
+    try:
+        return type(error)(text)
+    except Exception:
+        return RuntimeError(text)
 
 
 def _allowed(doc: pymupdf.Document, permission: int) -> bool:
@@ -152,17 +178,26 @@ def _atomic_save(doc: pymupdf.Document, path: str | Path, *, overwrite: bool) ->
 
 
 @contextmanager
-def _copy_source(source, *, permission: int | None = None) -> Iterator[pymupdf.Document]:
+def _copy_source(source, *, permission: int | None = None, folder=None) -> Iterator[pymupdf.Document]:
     if isinstance(source, PdfDocument):
         original = source._require_doc()
     elif isinstance(source, pymupdf.Document):
         original = source
     else:
         original = None
+    working = None
     if original is not None:
         if permission is not None:
             _require_permission(original, permission)
-        doc = _open_pdf(original.tobytes(garbage=1, encryption=pymupdf.PDF_ENCRYPT_KEEP), getattr(original, "_adf_password", ""))
+        # A private file, not tobytes(): a large document opened from a working
+        # copy would otherwise cost its whole size again in RAM.
+        working = WorkingPdf(folder)
+        try:
+            original.save(str(working.path), garbage=1, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+            doc = _open_pdf(working.path, getattr(original, "_adf_password", ""), file_backed=True)
+        except BaseException:
+            working.close()
+            raise
         doc._adf_owner_authenticated = getattr(original, "_adf_owner_authenticated", False)
     else:
         doc = _open_pdf(source)
@@ -172,6 +207,8 @@ def _copy_source(source, *, permission: int | None = None) -> Iterator[pymupdf.D
         yield doc
     finally:
         doc.close()
+        if working is not None:
+            working.close()
 
 
 @dataclass
@@ -181,8 +218,19 @@ class _Snapshot:
     size: int
 
 
+@dataclass
+class _InkStep:
+    change: InkChange
+    before: int
+    after: int
+
+    @property
+    def size(self):
+        return self.change.size
+
+
 class PdfDocument:
-    """Editable document with transactional changes and bounded disk history."""
+    """Editable document with transactional changes and bounded history."""
 
     def __init__(self):
         self.doc: pymupdf.Document | None = None
@@ -191,14 +239,16 @@ class PdfDocument:
         self._state = 0
         self._saved_state = 0
         self._serial = 0
-        self._undo: list[_Snapshot] = []
-        self._redo: list[_Snapshot] = []
+        self._undo: list[_Snapshot | _InkStep] = []
+        self._redo: list[_Snapshot | _InkStep] = []
         self._history_dir: tempfile.TemporaryDirectory | None = None
         self._page_sizes = {}
         self._page_sizes_revision = -1
         self.opening_preview = None
         # The buffer MuPDF reads in place after open_bytes; never resized.
         self._stream: bytearray | None = None
+        self._read_reservation = None
+        self._working_pdf: WorkingPdf | None = None
 
     @property
     def page_count(self) -> int:
@@ -270,6 +320,27 @@ class PdfDocument:
         self._state = self._saved_state = self._serial = 0
         self.revision += 1
 
+    def open_working_pdf(self, working, path, password=None):
+        """Adopt an application-owned copy without reading it into Python memory."""
+        failure = None
+        try:
+            doc = _open_pdf(working.path, password, file_backed=True)
+        except PasswordRequired as error:
+            error.path = str(path)
+            raise
+        except Exception as error:
+            failure = _hide_working_path(error, working, path)
+        if failure is not None:
+            # Raised outside the handler: MuPDF's chained error keeps the
+            # working copy open, so it could not be removed or reused.
+            raise failure
+        self.close()
+        self.doc = doc
+        self._working_pdf = working
+        self.path = str(Path(path).expanduser().resolve())
+        self._state = self._saved_state = self._serial = 0
+        self.revision += 1
+
     def page_size(self, index):
         if self._page_sizes_revision != self.revision:
             self._page_sizes.clear()
@@ -282,8 +353,9 @@ class PdfDocument:
     def close(self) -> None:
         if self.doc is not None:
             self.doc.close()
+            self.doc.stream = None
             self.doc = None
-        self._stream = None
+        self._release_input()
         self.path = None
         self._undo.clear()
         self._redo.clear()
@@ -295,6 +367,13 @@ class PdfDocument:
         self._page_sizes.clear()
         self.opening_preview = None
 
+    def _release_input(self):
+        self._stream = None
+        self._read_reservation = None
+        if self._working_pdf is not None:
+            self._working_pdf.close()
+            self._working_pdf = None
+
     def __enter__(self):
         return self
 
@@ -302,7 +381,6 @@ class PdfDocument:
         self.close()
 
     def _snapshot(self) -> _Snapshot:
-        doc = self._require_doc()
         if self._history_dir is None:
             self._history_dir = tempfile.TemporaryDirectory(prefix="adf-history-")
         fd, path = tempfile.mkstemp(suffix=".pdf", dir=self._history_dir.name)
@@ -311,7 +389,7 @@ class PdfDocument:
             # Discard unreachable objects without renumbering live xrefs. Some
             # PDFs retain malformed, unused dictionaries that the default save
             # tries to serialize, failing before the next edit can begin.
-            doc.save(path, garbage=1, deflate=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+            self.write_snapshot(path, deflate=True)
             return _Snapshot(Path(path), self._state, Path(path).stat().st_size)
         except BaseException:
             Path(path).unlink(missing_ok=True)
@@ -319,19 +397,72 @@ class PdfDocument:
 
     def _restore(self, snapshot: _Snapshot) -> None:
         original = self._require_doc()
-        replacement = _open_pdf(snapshot.path, getattr(original, "_adf_password", ""))
+        password = getattr(original, "_adf_password", "")
+        working = None
+        reservation = None if self._working_pdf is not None else reserve_pdf_bytes(snapshot.size)
+        if reservation is None:
+            working = WorkingPdf()
+            failure = None
+            try:
+                shutil.copyfile(snapshot.path, working.path)
+                replacement = _open_pdf(working.path, password, file_backed=True)
+            except PasswordRequired as error:
+                error.path = self.path or ""
+                failure = error
+            except Exception as error:
+                # Errors name the person's file, never the private copy.
+                failure = _hide_working_path(error, working, self.path or working.path.name)
+            except BaseException:
+                working.close()
+                raise
+            if failure is not None:
+                # Raised outside the handler, as in open_working_pdf: MuPDF's
+                # chained error would keep the working copy open.
+                working.close()
+                raise failure
+        else:
+            failure = None
+            try:
+                replacement = _open_pdf(snapshot.path, password)
+            except PasswordRequired as error:
+                error.path = self.path or ""
+                raise
+            except Exception as error:
+                # A missing or unreadable snapshot must not name the private
+                # history folder either.
+                failure = _hide_private_path(
+                    error, snapshot.path, snapshot.path.parent.name, self.path or snapshot.path.name)
+            if failure is not None:
+                raise failure
         replacement._adf_owner_authenticated = getattr(original, "_adf_owner_authenticated", False)
         self.doc = replacement
         original.close()
-        # The snapshot was read from disk; the loader's buffer is no longer used.
-        self._stream = None
+        original.stream = None
+        self._release_input()
+        self._working_pdf = working
+        self._read_reservation = reservation
         self._state = snapshot.state
 
     def _trim_history(self) -> None:
         while len(self._undo) > HISTORY_STEPS or (
             len(self._undo) > 1 and sum(s.size for s in self._undo + self._redo) > HISTORY_BYTES
         ):
-            self._undo.pop(0).path.unlink(missing_ok=True)
+            self._discard_history(self._undo.pop(0))
+
+    @staticmethod
+    def _discard_history(entry):
+        if isinstance(entry, _Snapshot):
+            entry.path.unlink(missing_ok=True)
+
+    def _record_edit(self, entry):
+        self._undo.append(entry)
+        for item in self._redo:
+            self._discard_history(item)
+        self._redo.clear()
+        self._serial += 1
+        self._state = self._serial
+        self.revision += 1
+        self._trim_history()
 
     @contextmanager
     def _edit(self):
@@ -344,43 +475,36 @@ class PdfDocument:
             before.path.unlink(missing_ok=True)
             raise
         else:
-            self._undo.append(before)
-            for snapshot in self._redo:
-                snapshot.path.unlink(missing_ok=True)
-            self._redo.clear()
-            self._serial += 1
-            self._state = self._serial
-            self.revision += 1
+            self._record_edit(before)
+
+    def _move_history(self, source, destination, undo):
+        if not source:
+            return False
+        entry = source[-1]
+        if isinstance(entry, _InkStep):
+            entry.change.apply(self._require_doc(), undo)
+            self._state = entry.before if undo else entry.after
+            current = entry
+        else:
+            current = self._snapshot()
+            try:
+                self._restore(entry)
+            except BaseException:
+                self._discard_history(current)
+                raise
+            self._discard_history(entry)
+        source.pop()
+        destination.append(current)
+        self.revision += 1
+        if not undo:
             self._trim_history()
+        return True
 
     def undo(self) -> bool:
-        if not self._undo:
-            return False
-        current = self._snapshot()
-        try:
-            self._restore(self._undo[-1])
-        except BaseException:
-            current.path.unlink(missing_ok=True)
-            raise
-        self._undo.pop().path.unlink(missing_ok=True)
-        self._redo.append(current)
-        self.revision += 1
-        return True
+        return self._move_history(self._undo, self._redo, undo=True)
 
     def redo(self) -> bool:
-        if not self._redo:
-            return False
-        current = self._snapshot()
-        try:
-            self._restore(self._redo[-1])
-        except BaseException:
-            current.path.unlink(missing_ok=True)
-            raise
-        self._redo.pop().path.unlink(missing_ok=True)
-        self._undo.append(current)
-        self.revision += 1
-        self._trim_history()
-        return True
+        return self._move_history(self._redo, self._undo, undo=False)
 
     def save(self, path: str | Path) -> str:
         """Atomically save to the destination explicitly selected by the user."""
@@ -417,15 +541,37 @@ class PdfDocument:
             for values, path in zip(pressures, strokes):
                 if len(values) == 1 and len(path) == 2:
                     values.append(values[0])
+        result = self._replace_ink(page_index, {
+            None: dict(paths=strokes, color=color, width=width, kind=kind, pressures=pressures),
+        })
+        return result[None]
+
+    def _replace_ink(self, page_index, updates):
+        doc = self._require_doc()
+        _require_permission(doc)
+        outcome = edit_ink(doc[page_index], updates)
+        if outcome is not None:
+            change, result = outcome
+            self._record_edit(_InkStep(change, self._state, self._serial + 1))
+            return result
+        # Unusual appearance or related annotation objects keep the complete
+        # PDF rollback path so their external data survives Undo.
+        from .ink import write_ink
         with self._edit() as doc:
-            from .ink import write_ink
-            return write_ink(doc[page_index], strokes, color, width, kind, pressures)
+            page = doc[page_index]
+            result = {}
+            for xref, data in updates.items():
+                if xref is not None:
+                    page.delete_annot(page.load_annot(xref))
+                result[xref] = write_ink(page, **data) if data is not None else None
+            return result
 
     def transform_ink(self, page_index, xref, paths, frame):
-        from .ink import read_ink, write_ink
+        from .ink import read_ink
         _indices([page_index], self.page_count)
         page = self.doc[page_index]
-        original = read_ink(page.load_annot(xref))
+        annotation = page.load_annot(xref)
+        original = read_ink(annotation)
         if original is None or len(paths) != len(original['paths']) or any(len(a) != len(b) for a, b in zip(paths, original['paths'])):
             raise ValueError('선택한 필기를 찾을 수 없습니다.')
         bounds = page.rect * page.derotation_matrix
@@ -434,15 +580,13 @@ class PdfDocument:
         if any(not math.isfinite(x) or not math.isfinite(y) or not
                (bounds.x0 <= x <= bounds.x1 and bounds.y0 <= y <= bounds.y1) for path in paths for x, y in path):
             raise ValueError('필기가 페이지 범위를 벗어났습니다.')
-        with self._edit() as doc:
-            page = doc[page_index]
-            page.delete_annot(page.load_annot(xref))
-            return write_ink(page, paths, original['color'], original['width'], original['kind'],
-                             original['pressures'], frame, original['uid'], original.get('weights'))
+        original.update(paths=paths, frame=frame, info=annotation.info,
+                        flags=annotation.flags, opacity=annotation.opacity)
+        return self._replace_ink(page_index, {xref: original})[xref]
 
     def erase_ink(self, page_index, sweeps, radius):
         from .eraser import erasable, erase_sweep
-        from .ink import read_ink, write_ink
+        from .ink import read_ink
         _require_permission(self._require_doc())
         _indices([page_index], self.page_count)
         if not math.isfinite(radius) or not 2 <= radius <= 36:
@@ -464,28 +608,27 @@ class PdfDocument:
                     data = replacements[annotation.xref] = updated
         if not replacements:
             return False
-        with self._edit() as doc:
-            page = doc[page_index]
-            for xref, data in replacements.items():
-                original = page.load_annot(xref)
-                info, flags, opacity = original.info, original.flags, original.opacity
-                page.delete_annot(original)
-                if data['paths']:
-                    # Keep author/comment and visibility/printing properties.
-                    write_ink(page, **data, info=info, flags=flags, opacity=opacity)
+        for xref, data in replacements.items():
+            annotation = page.load_annot(xref)
+            if data['paths']:
+                data.update(info=annotation.info, flags=annotation.flags, opacity=annotation.opacity)
+            else:
+                replacements[xref] = None
+        self._replace_ink(page_index, replacements)
         return True
 
     def delete_ink(self, page_index, xref):
         _indices([page_index], self.page_count)
-        with self._edit() as doc:
-            page = doc[page_index]
-            annotation = page.load_annot(xref)
-            if annotation.type[0] != pymupdf.PDF_ANNOT_INK:
-                raise ValueError('선택한 필기가 아닙니다.')
-            page.delete_annot(annotation)
+        page = self._require_doc()[page_index]
+        if page.load_annot(xref).type[0] != pymupdf.PDF_ANNOT_INK:
+            raise ValueError('선택한 필기가 아닙니다.')
+        self._replace_ink(page_index, {xref: None})
 
     def tobytes(self) -> bytes:
         return self._require_doc().tobytes(garbage=1, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+
+    def write_snapshot(self, path, *, deflate=False):
+        self._require_doc().save(str(path), garbage=1, deflate=deflate, encryption=pymupdf.PDF_ENCRYPT_KEEP)
 
     def rotate(self, indices: Iterable[int], degrees: int) -> None:
         pages = _indices(indices, self.page_count)
@@ -1279,7 +1422,9 @@ def merge_pdfs(paths: Iterable[str | Path], output: str | Path, passwords=None, 
 
 def extract_pdf(doc_or_bytes, pages: Iterable[int], output: str | Path) -> str:
     target = _output_path(output)
-    with _copy_source(doc_or_bytes, permission=pymupdf.PDF_PERM_COPY) as source:
+    # Copies go beside the output: the worker writes into its job folder, which
+    # the parent removes even when cancel kills the worker before it cleans up.
+    with _copy_source(doc_or_bytes, permission=pymupdf.PDF_PERM_COPY, folder=target.parent) as source:
         source.select(_indices(pages, source.page_count))
         return _atomic_save(source, target, overwrite=False)
 
@@ -1291,7 +1436,8 @@ def split_pdf(doc_or_bytes, groups: Iterable[Iterable[int]], output_dir: str | P
         raise FileNotFoundError("저장할 폴더를 선택해 주세요.")
     if not stem.strip() or re.search(r'[<>:"/\\|?*\x00-\x1f]', stem) or stem.endswith((".", " ")):
         raise ValueError("파일 이름에 사용할 수 없는 문자가 있습니다.")
-    with _copy_source(doc_or_bytes, permission=pymupdf.PDF_PERM_COPY) as source:
+    # Copies beside the outputs, for the reason given in extract_pdf.
+    with _copy_source(doc_or_bytes, permission=pymupdf.PDF_PERM_COPY, folder=directory) as source:
         selections = [_indices(group, source.page_count) for group in groups]
         if not selections:
             raise ValueError("추출할 페이지를 선택해 주세요.")
@@ -1322,7 +1468,7 @@ def split_pdf(doc_or_bytes, groups: Iterable[Iterable[int]], output_dir: str | P
         written = []
         try:
             for group, target in zip(selections, targets):
-                with _copy_source(source) as part:
+                with _copy_source(source, folder=directory) as part:
                     part.select(group)
                     written.append(_atomic_save(part, target, overwrite=False))
         except BaseException:
@@ -1333,7 +1479,8 @@ def split_pdf(doc_or_bytes, groups: Iterable[Iterable[int]], output_dir: str | P
 
 
 def compress_pdf(doc_or_bytes, output: str | Path, mode: str = "images", dpi: int = 144,
-                 quality: int = 75, target_mb: float | None = None) -> dict:
+                 quality: int = 75, target_mb: float | None = None, *,
+                 source_password=None, prepared_source=False) -> dict:
     if mode not in {"images", "raster"}:
         raise ValueError("압축 방식은 images 또는 raster여야 합니다.")
     if not isinstance(dpi, int) or not 72 <= dpi <= 300 or not isinstance(quality, int) or not 10 <= quality <= 100:
@@ -1347,21 +1494,38 @@ def compress_pdf(doc_or_bytes, output: str | Path, mode: str = "images", dpi: in
         raise ValueError("원본과 다른 이름으로 압축 결과를 저장해 주세요.")
     if target.exists():
         raise FileExistsError(f"같은 이름의 파일이 이미 있습니다: {target.name}")
-    with _copy_source(doc_or_bytes, permission=pymupdf.PDF_PERM_MODIFY) as source:
-        if isinstance(doc_or_bytes, bytes):
-            original_size = len(doc_or_bytes)
-        elif original_path and Path(original_path).is_file():
-            original_size = Path(original_path).stat().st_size
+    original = doc_or_bytes._require_doc() if isinstance(doc_or_bytes, PdfDocument) else doc_or_bytes
+    with tempfile.TemporaryDirectory(prefix=".adf-compress-", dir=target.parent) as folder:
+        restrict_worker_directory(folder)
+        staging = Path(folder)
+        input_path = staging / "source.pdf"
+        owner_authenticated = False
+        if isinstance(original, pymupdf.Document):
+            _require_permission(original)
+            source_password = getattr(original, "_adf_password", "")
+            owner_authenticated = getattr(original, "_adf_owner_authenticated", False)
+            original.save(str(input_path), garbage=1, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+        elif isinstance(original, (str, Path)):
+            if prepared_source:
+                input_path = Path(original)
+            else:
+                shutil.copyfile(original, input_path)
         else:
-            original_size = len(source.tobytes(garbage=1, encryption=pymupdf.PDF_ENCRYPT_KEEP))
+            input_path.write_bytes(original)
+        original_size = (Path(original_path).stat().st_size if original_path and Path(original_path).is_file()
+                         else input_path.stat().st_size)
         target_bytes = target_mb * 1024 * 1024 if target_mb is not None else None
         attempts = [(dpi, quality)]
         if target_bytes is not None:
             attempts += [(max(72, round(dpi * factor)), max(10, round(quality * factor))) for factor in (.8, .6, .4)]
-        best_bytes = None
+        best_path = None
+        best_size = None
         best_settings = attempts[0]
         for candidate_dpi, candidate_quality in dict.fromkeys(attempts):
-            with _copy_source(source) as candidate:
+            candidate_path = staging / f"{candidate_dpi}-{candidate_quality}.pdf"
+            with _open_pdf(input_path, source_password, file_backed=True) as candidate:
+                candidate._adf_owner_authenticated |= owner_authenticated
+                _require_permission(candidate)
                 if mode == "images":
                     candidate.rewrite_images(dpi_threshold=candidate_dpi + 1, dpi_target=candidate_dpi,
                                              quality=candidate_quality)
@@ -1371,13 +1535,16 @@ def compress_pdf(doc_or_bytes, output: str | Path, mode: str = "images", dpi: in
                     candidate.bake()
                     for index in range(candidate.page_count):
                         page = candidate[index]
-                        pixmap = page.get_pixmap(dpi=candidate_dpi, colorspace=pymupdf.csRGB, alpha=False)
-                        jpeg = pixmap.tobytes("jpeg", jpg_quality=candidate_quality)
+                        jpeg = page.get_pixmap(dpi=candidate_dpi, colorspace=pymupdf.csRGB, alpha=False).tobytes(
+                            "jpeg", jpg_quality=candidate_quality)
                         original_xref = page.xref
                         with pymupdf.open() as raster:
                             raster_page = raster.new_page(width=page.rect.width, height=page.rect.height)
-                            raster_page.insert_image(raster_page.rect, stream=jpeg)
+                            # The pixels cover the page rounded out to whole
+                            # pixels; fill the page instead of letterboxing.
+                            raster_page.insert_image(raster_page.rect, stream=jpeg, keep_proportion=False)
                             candidate.insert_pdf(raster, links=False, annots=False, widgets=False)
+                        del jpeg
                         imported_xref = candidate.page_xref(candidate.page_count - 1)
                         for key in ("Resources", "Contents", "MediaBox"):
                             _, value = candidate.xref_get_key(imported_xref, key)
@@ -1385,15 +1552,28 @@ def compress_pdf(doc_or_bytes, output: str | Path, mode: str = "images", dpi: in
                         for key in ("Rotate", "CropBox", "Annots"):
                             candidate.xref_set_key(original_xref, key, "null")
                         candidate.delete_page(candidate.page_count - 1)
-                encoded = candidate.tobytes(garbage=4, deflate=True, use_objstms=1,
-                                            encryption=pymupdf.PDF_ENCRYPT_KEEP)
-            if best_bytes is None or len(encoded) < len(best_bytes):
-                best_bytes, best_settings = encoded, (candidate_dpi, candidate_quality)
-            if target_bytes is None or len(best_bytes) <= target_bytes:
+                candidate.save(str(candidate_path), garbage=4, deflate=True, use_objstms=1,
+                               encryption=pymupdf.PDF_ENCRYPT_KEEP)
+            size = candidate_path.stat().st_size
+            if best_size is None or size < best_size:
+                if best_path is not None:
+                    best_path.unlink()
+                best_path, best_size = candidate_path, size
+                best_settings = candidate_dpi, candidate_quality
+            else:
+                candidate_path.unlink()
+            if target_bytes is None or best_size <= target_bytes:
                 break
-        with _open_pdf(best_bytes, getattr(source, "_adf_password", "")) as result:
-            saved = _atomic_save(result, target, overwrite=False)
-        output_size = target.stat().st_size
-        return {"original_size": original_size, "output_size": output_size,
-                "target_met": target_bytes is None or output_size <= target_bytes,
-                "dpi": best_settings[0], "quality": best_settings[1], "path": saved}
+        with best_path.open("r+b") as file:
+            os.fsync(file.fileno())
+        os.link(best_path, target)
+        try:
+            # The link shares the private folder's owner-only ACL; give the
+            # result the access its own folder grants, as any other save has.
+            inherit_folder_access(target)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        return {"original_size": original_size, "output_size": best_size,
+                "target_met": target_bytes is None or best_size <= target_bytes,
+                "dpi": best_settings[0], "quality": best_settings[1], "path": str(target)}

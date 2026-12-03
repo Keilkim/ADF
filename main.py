@@ -2,7 +2,7 @@ import sys
 
 # Worker processes import only their own module. Loading adf.app (Qt widgets,
 # the viewer and every dialog) costs about half a second per worker start.
-WORKER_FLAGS = ('--load-worker', '--markdown-worker', '--hwpx-worker', '--compare-worker')
+WORKER_FLAGS = ('--load-worker', '--markdown-worker', '--hwpx-worker', '--compare-worker', '--search-worker')
 
 
 def worker_entry(arguments):
@@ -17,6 +17,8 @@ def worker_entry(arguments):
         from adf.markdown_export import markdown_worker as function
     elif flag == '--hwpx-worker':
         from adf.hwpx_export import hwpx_worker as function
+    elif flag == '--search-worker':
+        from adf.search_worker import search_worker as function
     else:
         from adf.comparison import comparison_worker as function
     return function, path

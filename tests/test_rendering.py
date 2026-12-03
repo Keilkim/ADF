@@ -5,14 +5,16 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
+from weakref import WeakSet
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pymupdf
-from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QMimeData
-from PySide6.QtGui import QImage, QDropEvent
+from PySide6.QtCore import Qt, QEvent, QTimer, QRectF, QPointF, QMimeData
+from PySide6.QtGui import QImage, QDropEvent, QResizeEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QAbstractItemView
 
 from adf.app import MainWindow
 from adf.viewer import page_raster, PAGE_CACHE_BYTES, RENDER_OVERSAMPLE, THUMB_PIXMAP_ROLE
@@ -185,6 +187,380 @@ class RenderingTests(unittest.TestCase):
             self.assertLessEqual(view.cache_bytes, PAGE_CACHE_BYTES)
             self.assertIsNotNone(view.pages[0].pixmap)
 
+    def test_large_visible_grid_settles_when_it_outgrows_the_reuse_cache(self):
+        from adf import viewer
+        source = Path(self.temp.name) / 'many.pdf'
+        with pymupdf.open() as document:
+            for _ in range(60):
+                document.new_page(width=595, height=842)
+            document.save(source)
+        self.window.resize(1460, 920)
+        self.assertTrue(self.window.open_path(source))
+        view = self.window.view
+        view.set_mode('grid')
+        view.set_zoom(.12)
+        view.goto(0)
+        visible = view.mapToScene(view.viewport().rect()).boundingRect()
+        pages = [page for page in view.pages if page.sceneBoundingRect().intersects(visible)]
+        self.assertGreater(len(pages), 18)
+        with patch.object(viewer, 'page_raster', wraps=page_raster) as raster:
+            for _ in range(80):
+                view.render_visible()
+            self.assertTrue(all(page.pixmap is not None for page in pages))
+            self.assertFalse(view.render_timer.isActive())
+            self.assertFalse(view.settle_pending)
+            visited = [call.args[0].number for call in raster.call_args_list]
+            self.assertEqual(len(visited), len(set(visited)))
+            # The reuse cache grows to what is planned, not past it.
+            self.assertGreaterEqual(len(view.cache), len(pages))
+            self.assertLessEqual(len(view.cache), view.cache.entry_limit)
+            self.assertLessEqual(view.cache.entry_limit, len(view.pages))
+            self.assertLessEqual(view.cache_bytes, PAGE_CACHE_BYTES)
+
+    # A4 pages at 12% in the grid: the spec's 60 pages, 27 of them in view.
+    def open_sheets(self, count=60, rotate_every_second=False):
+        source = Path(self.temp.name) / f'sheets-{len(list(Path(self.temp.name).iterdir()))}.pdf'
+        with pymupdf.open() as document:
+            for index in range(count):
+                page = document.new_page(width=595, height=842)
+                page.insert_text((50, 60), f'page {index + 1}', fontsize=40)
+                if rotate_every_second and index % 2:
+                    page.set_rotation(90)
+            document.save(source)
+        self.assertTrue(self.window.open_path(source))
+        self.window.thumbnails.timer.stop()
+        return self.window.view
+
+    def visible_pages(self, view):
+        visible = view.mapToScene(view.viewport().rect()).boundingRect()
+        return {page.index for page in view.pages
+                if page.isVisible() and page.sceneBoundingRect().intersects(visible)}
+
+    def settle(self, view):
+        """Run the view's render turns until no more are planned."""
+        for _ in range(400):
+            view.render_visible()
+            if not view.render_timer.isActive():
+                return
+        self.fail('the view kept rendering')
+
+    def count_renders(self):
+        """Count body renders only; thumbnails draw through page_pixmap."""
+        from adf import viewer
+        renders = []
+
+        def body_raster(page, scale, clip=None, max_pixels=16_000_000):
+            renders.append(page.number)
+            return page_raster(page, scale, clip, max_pixels)
+
+        stack = ExitStack()
+        stack.enter_context(patch.object(viewer, 'page_raster', body_raster))
+        stack.enter_context(patch.object(viewer, 'page_pixmap', lambda page, scale: page_raster(page, scale)[0]))
+        self.addCleanup(stack.close)
+        return renders
+
+    def assert_draws_each_page_once_then_stays_still(self, view, renders, mode, page=0):
+        """Every page in view is drawn exactly once, and nothing that leaves
+        the view as it is draws again."""
+        # No event loop turn between arranging and settling, so every render
+        # counted below is at the new scale.
+        before = len(renders)
+        view.set_mode(mode)
+        view.set_zoom(.12)
+        view.goto(page)
+        self.settle(view)
+        drawn = renders[before:]
+        visible = self.visible_pages(view)
+        self.assertEqual(len(drawn), len(set(drawn)))
+        self.assertLessEqual(visible, set(drawn))
+        self.assertEqual([p.index for p in view.pages if p.index in visible and p.pixmap is None], [])
+        self.assertFalse(view.settle_pending)
+        settled = len(renders)
+        view.schedule_render()
+        self.settle(view)
+        QApplication.sendEvent(view, QEvent(QEvent.Type.DevicePixelRatioChange))
+        self.settle(view)
+        view.resizeEvent(QResizeEvent(view.size(), view.size()))
+        self.settle(view)
+        self.window.hide()
+        self.window.show()
+        self.settle(view)
+        QTest.qWait(30)
+        self.assertEqual(renders[settled:], [])
+        self.assertEqual([p.index for p in view.pages if p.index in visible and p.pixmap is None], [])
+        return visible
+
+    def test_sixty_page_grid_at_twelve_percent_draws_27_pages_once(self):
+        renders = self.count_renders()
+        self.window.resize(1460, 1000)
+        view = self.open_sheets()
+        visible = self.assert_draws_each_page_once_then_stays_still(view, renders, 'grid')
+        self.assertGreater(len(visible), 18)    # more than the cache's floor
+        if self.window.view.viewport().height() >= 886:
+            self.assertEqual(len(visible), 27)
+
+    def test_other_layouts_draw_once_then_stay_still(self):
+        renders = self.count_renders()
+        self.window.resize(1460, 920)
+        for mode, rotate, density in (('grid', False, 1), ('spread_continuous', False, 1),
+                                      ('spread', False, 1), ('grid', True, 1), ('grid', False, 2),
+                                      ('spread_continuous', True, 2)):
+            with self.subTest(mode=mode, rotate=rotate, density=density):
+                view = self.open_sheets(rotate_every_second=rotate)
+                with patch.object(view.viewport(), 'devicePixelRatioF', return_value=density):
+                    visible = self.assert_draws_each_page_once_then_stays_still(view, renders, mode, 2)
+                    self.assertGreaterEqual(len(visible), 2)
+                    page = view.pages[min(visible)]
+                    expected = page.rect.width() * .12 * density * RENDER_OVERSAMPLE
+                    self.assertAlmostEqual(page.pixmap.width(), expected, delta=1.5)
+
+    def test_minimised_window_keeps_its_images(self):
+        renders = self.count_renders()
+        self.window.resize(1460, 1000)
+        view = self.open_sheets()
+        view.set_mode('grid')
+        view.set_zoom(.12)
+        view.goto(0)
+        self.settle(view)
+        visible = self.visible_pages(view)
+        pixmaps = {index: view.pages[index].pixmap for index in visible}
+        settled = len(renders)
+        self.window.showMinimized()
+        QTest.qWait(40)
+        self.assertTrue(all(view.pages[index].pixmap is pixmaps[index] for index in visible))
+        self.window.showNormal()
+        QTest.qWait(40)
+        self.settle(view)
+        self.assertEqual(renders[settled:], [])
+        self.assertTrue(all(view.pages[index].pixmap is pixmaps[index] for index in visible))
+
+    def test_a_view_shown_again_keeps_its_reading_position(self):
+        # QGraphicsView re-centres on a stale centre point: one it recorded
+        # while the pointer rested over the view as the window appeared, and
+        # not one programmatic scrolling (goto) updates. A tab brought back
+        # must not jump away from the reading position.
+        from PySide6.QtGui import QCursor
+        self.window.resize(1460, 920)
+        QCursor.setPos(self.window.view.viewport().mapToGlobal(self.window.view.viewport().rect().center()))
+        QTest.qWait(50)
+        with patch.object(self.window, 'maybe_save', return_value=True):
+            self.window.close()
+        self.window.deleteLater()
+        self.window = MainWindow(smoke=True)
+        self.window.resize(1460, 920)
+        self.window.show()
+        view = self.open_sheets()
+        view.set_mode('continuous')
+        view.set_zoom(1)
+        view.goto(20)
+        self.settle(view)
+        QTest.qWait(50)
+        position = view.verticalScrollBar().value()
+        self.assertGreater(position, 0)
+        QCursor.setPos(0, 0)
+        QTest.qWait(50)
+        self.window.hide()
+        self.window.show()
+        QTest.qWait(80)
+        self.assertEqual(view.verticalScrollBar().value(), position)
+        self.assertEqual(view.current, 20)
+
+    def test_tab_in_the_back_holds_only_the_shared_cache_and_returns_drawn(self):
+        from adf.skeleton import ShimmerClock
+        renders = self.count_renders()
+        self.window.resize(1460, 1000)
+        view = self.open_sheets()
+        view.set_mode('grid')
+        view.set_zoom(.12)
+        view.goto(0)
+        self.settle(view)
+        visible = self.visible_pages(view)
+        self.assertGreater(len(visible), 18)
+        settled = len(renders)
+        self.window.hide()          # the tab goes to the back
+        self.assertEqual(view.displayed_pages, set())
+        self.assertTrue(all(page.pixmap is None for page in view.pages))
+        view.schedule_render()      # nothing is planned for a hidden tab
+        self.assertFalse(view.render_timer.isActive())
+        self.window.show()          # its images are back before the first paint
+        self.assertEqual([index for index in visible if view.pages[index].pixmap is None], [])
+        self.assertNotIn(view, set(ShimmerClock.instance().subscribers))
+        self.settle(view)
+        QTest.qWait(30)
+        self.assertEqual(renders[settled:], [])
+
+    def test_a_page_that_cannot_be_drawn_does_not_hold_back_the_rest(self):
+        from adf import viewer
+        self.window.resize(1460, 1000)
+        view = self.open_sheets(12)
+        view.set_mode('grid')
+        view.set_zoom(.12)
+        view.goto(0)
+        self.settle(view)
+        broken, attempts = [], []
+
+        def raster(page, scale, clip=None, max_pixels=16_000_000):
+            attempts.append(page.number)
+            broken[:] = broken or [page.number]     # the first page planned
+            if page.number == broken[0]:
+                raise RuntimeError('broken page')
+            return page_raster(page, scale, clip, max_pixels)
+
+        failures = []
+        view.renderError.connect(failures.append)
+        thumbnails = patch.object(viewer, 'page_pixmap', lambda page, scale: page_raster(page, scale)[0])
+        with patch.object(viewer, 'page_raster', raster), thumbnails:
+            view.set_zoom(.13)
+            self.settle(view)
+            visible = self.visible_pages(view)
+            scale = view.render_signature[1]
+            self.assertIn(broken[0], visible)
+            self.assertEqual([i for i in visible if i != broken[0]
+                              and (view.pages[i].raster_key or (0, 0))[1] != scale], [])
+            self.assertEqual(failures, ['broken page'])
+            # Planning again leaves the page out instead of failing first.
+            count = len(attempts)
+            view.schedule_render()
+            self.settle(view)
+            view.resizeEvent(QResizeEvent(view.size(), view.size()))
+            self.settle(view)
+            self.assertEqual(attempts[count:], [])
+            self.assertEqual(failures, ['broken page'])
+            # The page tries again once its content changes.
+            view.invalidate_page(broken[0])
+            self.settle(view)
+            self.assertEqual(attempts[count:], broken)
+            self.assertEqual(len(failures), 2)
+        self.assertEqual(self.errors, failures)
+        self.errors.clear()
+
+    def test_a_zoomed_broken_page_is_tried_once_across_scrolled_regions(self):
+        from adf import viewer
+        view = self.window.view
+        view.set_mode('single')
+        view.goto(0)
+        attempts, failures = [], []
+
+        def raster(page, scale, clip=None, max_pixels=16_000_000):
+            attempts.append((page.number, scale, None if clip is None else tuple(clip)))
+            if page.number == 0:
+                raise RuntimeError('broken page')
+            return page_raster(page, scale, clip, max_pixels)
+
+        view.renderError.connect(failures.append)
+        thumbnails = patch.object(viewer, 'page_pixmap', lambda page, scale: page_raster(page, scale)[0])
+        with patch.object(viewer, 'page_raster', raster), thumbnails:
+            view.set_zoom(4)
+            self.settle(view)
+            page = view.pages[0]
+            scale = view.render_signature[1]
+            # Above the clip threshold only the region in view is drawn.
+            self.assertGreater(page.rect.width() * page.rect.height() * scale * scale, 8_000_000)
+            self.assertEqual(attempts, [(0, scale, attempts[0][2])])
+            self.assertIsNotNone(attempts[0][2])
+            vertical, horizontal = view.verticalScrollBar(), view.horizontalScrollBar()
+            self.assertGreater(vertical.maximum() - vertical.minimum(), 3 * view.viewport().height())
+            regions = set()
+            for step in range(12):
+                vertical.setValue(vertical.minimum() + (vertical.maximum()-vertical.minimum()) * step // 11)
+                horizontal.setValue(horizontal.minimum() + (horizontal.maximum()-horizontal.minimum()) * (step % 3) // 2)
+                visible = view.mapToScene(view.viewport().rect()).boundingRect()
+                regions.add((visible.left()//(256/scale), visible.top()//(256/scale)))
+                self.settle(view)
+            self.assertGreater(len(regions), 3)
+            self.assertEqual([a for a in attempts if a[0] == 0], attempts[:1])
+            self.assertEqual(failures, ['broken page'])
+            # A new zoom may try the page once more, then it stays out.
+            for zoom in (3.5, 3, 3.75, 4):
+                view.set_zoom(zoom)
+                self.settle(view)
+            self.assertEqual(len([a for a in attempts if a[0] == 0]), 2)
+            self.assertEqual(failures, ['broken page'] * 2)
+            self.assertLessEqual(len(view.failed_rasters), 1)
+            # Changing the page tries it again.
+            view.invalidate_page(0)
+            self.settle(view)
+            self.assertEqual(len([a for a in attempts if a[0] == 0]), 3)
+            self.assertEqual(len(failures), 3)
+        self.assertEqual(self.errors, failures)
+        self.errors.clear()
+
+    def test_fitted_page_resized_in_the_back_returns_with_its_old_image(self):
+        from adf.skeleton import ShimmerClock
+        renders = self.count_renders()
+        self.window.resize(1460, 1000)
+        view = self.open_sheets(12)
+        view.set_mode('continuous')
+        view.fit('width')
+        view.goto(3)
+        self.settle(view)
+        visible = self.visible_pages(view)
+        old_scale = view.render_signature[1]
+        self.assertTrue(visible)
+        self.window.hide()          # the tab goes to the back
+        self.assertTrue(all(page.pixmap is None for page in view.pages))
+        self.window.resize(1200, 900)
+        settled = len(renders)
+        self.window.show()
+        # Width fit follows the new window: no image at that scale is cached,
+        # so the old one stands in, scaled, before the first paint.
+        new_scale = view.transform().m11() * view.viewport().devicePixelRatioF() * RENDER_OVERSAMPLE
+        self.assertNotAlmostEqual(new_scale, old_scale, places=3)
+        visible = self.visible_pages(view)
+        self.assertEqual([i for i in visible if view.pages[i].pixmap is None], [])
+        self.assertTrue(all(view.pages[i].raster_key[1] == old_scale for i in visible))
+        self.assertNotIn(view, set(ShimmerClock.instance().subscribers))
+        self.assertEqual(renders[settled:], [])
+        # The exact image is then drawn once for each page.
+        self.settle(view)
+        QTest.qWait(30)
+        drawn = renders[settled:]
+        self.assertEqual(len(drawn), len(set(drawn)))
+        self.assertLessEqual(visible, set(drawn))
+        scale = view.render_signature[1]
+        self.assertEqual([i for i in visible if view.pages[i].raster_key[1] != scale], [])
+        settled = len(renders)
+        view.schedule_render()
+        self.settle(view)
+        self.assertEqual(renders[settled:], [])
+
+    def test_raster_budget_counts_caches_together(self):
+        from adf import raster_cache
+        with patch.object(raster_cache.RasterCache, '_caches', WeakSet()), patch.object(raster_cache, 'RASTER_CACHE_BYTES', 30):
+            body = raster_cache.RasterCache(18, 30)
+            rail = raster_cache.RasterCache(48, 30)
+            body.put('first', 'page 1', 15)
+            rail.put('second', 'preview', 15)
+            self.assertEqual(body.get('first'), 'page 1')
+            body.put('third', 'page 3', 15)
+            self.assertEqual(body.byte_count + rail.byte_count, 30)
+            self.assertIsNone(rail.get('second'))
+
+    def test_page_picker_releases_previews_outside_its_viewport(self):
+        from adf.dialogs import ThumbnailList
+        with pymupdf.open() as document:
+            for _ in range(1000):
+                document.new_page()
+            picker = ThumbnailList(document)
+            picker.resize(760, 520)
+            picker.show()
+            try:
+                QTest.qWait(40)
+                for row in range(0, 1000, 8):
+                    picker.scrollToItem(picker.item(row), QAbstractItemView.ScrollHint.PositionAtCenter)
+                    for _ in range(18):
+                        picker._timer.stop()
+                        picker._render_visible()
+                        if not picker._timer.isActive():
+                            break
+                self.assertIn(992, picker._rendered)
+                self.assertNotIn(0, picker._rendered)
+                self.assertLess(len(picker._rendered), 48)
+                picker.hide()
+                self.assertFalse(picker._rendered)
+            finally:
+                picker.close()
+
     def test_arrow_keys_scroll_a_zoomed_single_page_then_turn_it(self):
         view = self.window.view
         view.set_mode('single')
@@ -299,7 +675,7 @@ class RenderingTests(unittest.TestCase):
 
         def forget_pixels():
             view.cache.clear()
-            view.cache_bytes = 0
+            view.render_signature = None
             for page in view.pages:
                 page.pixmap = None
 

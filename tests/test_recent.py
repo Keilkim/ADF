@@ -45,7 +45,7 @@ def workspace(tmp_path, monkeypatch):
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_recent_gallery_paginates_and_switches_to_a_text_list(workspace, tmp_path):
+def test_recent_gallery_shows_the_latest_eight_and_switches_to_a_text_list(workspace, tmp_path):
     manager, host, tab, settings = workspace
     first = make_pdf(tmp_path / ('A very long report title ' * 5 + '.pdf'))
     paths = [first, *(make_pdf(tmp_path / f'{i}.pdf') for i in range(9))]
@@ -62,12 +62,11 @@ def test_recent_gallery_paginates_and_switches_to_a_text_list(workspace, tmp_pat
     assert entry.toolTip() == first
     assert entry.accessibleDescription() == str(Path(first).parent)
 
-    QTest.mouseClick(home.more, Qt.MouseButton.LeftButton)
-    wait_for(lambda: home.scroll.verticalScrollBar().value() > 0)
-    assert list(home.entries) == paths
-    assert home.more.isHidden()
+    assert home.findChild(QPushButton, 'recentMore') is None
     QTest.mouseClick(home.view_buttons[False], Qt.MouseButton.LeftButton)
+    assert list(home.entries) == paths[:8]
     assert all(item.preview.isHidden() for item in home.entries.values())
+    assert entry.preview.pixmap().size() == entry.placeholder.size()
     new_settings = QSettings(settings.fileName(), QSettings.Format.IniFormat)
     assert new_settings.value(VIEW_KEY) == 'list'
 

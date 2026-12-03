@@ -228,6 +228,185 @@ class LoaderTests(unittest.TestCase):
         self.assertFalse(document.editable)
         document.close()
 
+    def test_large_encrypted_document_reuses_and_removes_its_working_file(self):
+        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1):
+            loader = PdfLoader(self.protected)
+            events = self.run_loader(loader)
+            self.assertEqual(events['password'], [False])
+            working = loader._data[0].path
+            self.assertTrue(working.is_file())
+            loader.retry('owner')
+            wait_for(lambda: bool(events['finished']), 3000)
+        document = events['finished'][0]
+        try:
+            self.assertTrue(document.editable)
+            self.assertIsNone(document._stream)
+            self.assertEqual(document._working_pdf.path, working)
+            document.rotate([0], 90)
+            self.assertTrue(document.undo())
+            self.assertFalse(working.exists())
+            restored = document._working_pdf.path
+            self.assertTrue(restored.is_file())
+            self.assertEqual(document.doc[0].rotation, 0)
+        finally:
+            document.close()
+        self.assertFalse(restored.exists())
+
+    def test_reads_queue_at_most_two_threads_at_a_time(self):
+        release = threading.Event()
+        readers = [PdfLoader(self.source) for _ in range(6)]
+        documents = []
+        failures = []
+        for reader in readers:
+            reader.finished.connect(lambda item: documents.append(item) if item is not None else None)
+            reader.failed.connect(failures.append)
+
+        def read(*args, **kwargs):
+            release.wait(5)
+            return read_pdf_bytes(*args, **kwargs)
+
+        with patch('adf.loading.read_pdf_bytes', side_effect=read):
+            try:
+                for reader in readers:
+                    reader.start()
+                self.assertEqual(sum(reader._thread is not None for reader in readers), 2)
+                self.assertTrue(all(reader.active for reader in readers))
+                readers[-1].cancel()
+                release.set()
+                wait_for(lambda: len(documents) == 5 or bool(failures), 5000)
+                self.assertEqual(failures, [])
+                self.assertIsNone(readers[-1]._thread)
+            finally:
+                release.set()
+                for reader in readers:
+                    reader.cancel()
+                for document in documents:
+                    document.close()
+
+    def test_cancelled_spill_removes_partial_working_file(self):
+        paths = []
+        finished = []
+
+        class ObservedFile(loading.WorkingPdf):
+            def __init__(self):
+                super().__init__()
+                paths.append(self.path)
+
+        loader = PdfLoader(self.large)
+        loader.finished.connect(finished.append)
+        with (patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1),
+              patch('adf.loading.WorkingPdf', ObservedFile),
+              patch('adf.loading.READ_CHUNK_DELAY', .1)):
+            loader.start()
+            try:
+                wait_for(lambda: bool(paths) and paths[0].is_file(), 2000)
+            finally:
+                loader.cancel()
+                self.assertTrue(loader._thread.wait(5000))
+        self.assertEqual(finished, [None])
+        self.assertFalse(paths[0].parent.exists())
+
+    def observed_working_files(self):
+        paths = []
+
+        class ObservedFile(loading.WorkingPdf):
+            def __init__(self):
+                super().__init__()
+                paths.append(self.path)
+
+        return paths, patch('adf.loading.WorkingPdf', ObservedFile)
+
+    def test_a_broken_large_file_fails_without_naming_or_keeping_its_working_copy(self):
+        broken = self.folder/'broken.pdf'
+        broken.write_bytes(b'%PDF-1.7\n' + bytes(range(256))*20)
+        paths, observed = self.observed_working_files()
+        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
+            events = self.run_loader(PdfLoader(broken))
+        self.assertEqual(len(paths), 1)
+        (error,) = events['failed']
+        self.assertNotIn(paths[0].parent.name, str(error))
+        self.assertIn('broken.pdf', str(error))
+        # Removed at once, although the error object is still referenced.
+        self.assertFalse(paths[0].parent.exists())
+
+    def test_a_failed_open_returns_its_memory_budget_at_once(self):
+        import gc
+        import weakref
+        broken = self.folder/'broken.pdf'
+        broken.write_bytes(b'not a pdf at all')
+        held = []
+        real_reserve = loading.reserve_pdf_bytes
+
+        def reserve(size):
+            reservation = real_reserve(size)
+            held.append(weakref.ref(reservation))
+            return reservation
+
+        gc.disable()
+        try:
+            with patch('adf.loading.reserve_pdf_bytes', side_effect=reserve):
+                events = self.run_loader(PdfLoader(broken))
+            self.assertEqual(len(events['failed']), 1)
+            # The error keeps its traceback for the log, but not the buffer.
+            self.assertIsNotNone(events['failed'][0].__traceback__)
+            self.assertIsNone(held[0]())
+        finally:
+            gc.enable()
+
+    def test_canceling_a_password_prompt_removes_the_working_copy_at_once(self):
+        paths, observed = self.observed_working_files()
+        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
+            loader = PdfLoader(self.protected)
+            events = self.run_loader(loader)
+            self.assertEqual(events['password'], [False])
+            self.assertTrue(paths[0].is_file())
+            loader.cancel()
+        self.assertEqual(events['finished'], [None])
+        self.assertFalse(paths[0].parent.exists())
+
+    def test_queue_starts_the_visible_tabs_read_first(self):
+        from PySide6.QtWidgets import QWidget
+        release = threading.Event()
+        hidden = QWidget()
+        shown = QWidget()
+        shown.show()
+        for owner in (hidden, shown):
+            owner.manager = object()  # tabs of a window manager start on the next turn
+        order = []
+        real_start = PdfLoader._start_read
+
+        def start_read(loader):
+            order.append(loader.parent())
+            return real_start(loader)
+
+        def read(*args, **kwargs):
+            release.wait(5)
+            return read_pdf_bytes(*args, **kwargs)
+
+        loaders = [PdfLoader(self.source, hidden) for _ in range(3)] + [PdfLoader(self.source, shown)]
+        documents = []
+        for loader in loaders:
+            loader.finished.connect(lambda item: documents.append(item) if item is not None else None)
+        try:
+            with (patch('adf.loading.read_pdf_bytes', side_effect=read),
+                  patch.object(PdfLoader, '_start_read', start_read)):
+                for loader in loaders:
+                    loader.start()
+                self.assertEqual(order, [], 'reads wait for the next turn so every tab is queued')
+                self.assertTrue(wait_for(lambda: len(order) == 2, 2000))
+                QTest.qWait(30)
+                self.assertEqual(order, [shown, hidden], 'the visible tab reads first, two at a time')
+                release.set()
+                self.assertTrue(wait_for(lambda: len(documents) == 4, 5000))
+            self.assertEqual(order[2:], [hidden, hidden])
+        finally:
+            release.set()
+            for loader in loaders:
+                loader.cancel()
+            for document in documents:
+                document.close()
+            shown.close()
+
 
     def test_window_password_retry_reads_the_file_once(self):
         from adf.app import MainWindow

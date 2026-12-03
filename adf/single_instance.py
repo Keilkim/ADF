@@ -31,7 +31,7 @@ CLIENT_TIMEOUT_MS = 5000         # the server drops a connection that never send
 SETTING = 'instance/single'
 # Flags that run something other than a document window; they never forward.
 LOCAL_FLAGS = ('--background', '--worker', '--load-worker', '--markdown-worker', '--hwpx-worker',
-               '--compare-worker', '--shell-request', '--merge', '--split', '--tool-smoke-test', '--smoke-test')
+               '--compare-worker', '--search-worker', '--shell-request', '--merge', '--split', '--tool-smoke-test', '--smoke-test')
 WAIT_OBJECT_0, WAIT_ABANDONED, ERROR_ALREADY_EXISTS = 0, 0x80, 183
 ASFW_ANY = -1
 

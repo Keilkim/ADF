@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import traceback
+from uuid import uuid4
 
 import pymupdf
 from PySide6.QtCore import Qt, QSize, QTimer, QSettings, QStandardPaths, QUrl, QProcess, QByteArray, QBuffer, QIODevice, QEvent, QObject, Signal
@@ -26,6 +27,7 @@ from .viewer import PdfView, ThumbnailList, page_pixmap
 from .recent_widgets import HISTORY_KEY, RecentDocuments, remember_recent
 from .sidebar_widgets import PageSidebar
 from .fonts import original_font, installed_font, normal_name
+from .private_files import restrict_worker_directory as _restrict_worker_directory
 
 
 def resource_path(name):
@@ -321,15 +323,12 @@ class MainWindow(QMainWindow):
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
         self.search_timer.timeout.connect(self.search_step)
-        # Meaning-based search: passages are collected page by page on this
-        # thread, and a SearchJob embeds them once per document revision.
+        # MuPDF reads passages here. An application-owned process embeds them.
         self.semantic_index = None
-        self.semantic_encoder = None
+        self.semantic_service = None
         self.semantic_job = None
-        self.semantic_pending = False
-        self.semantic_timer = QTimer(self)
-        self.semantic_timer.setSingleShot(True)
-        self.semantic_timer.timeout.connect(self.semantic_step)
+        self.semantic_query = None
+        self.semantic_batches = None
         self.semantic_delay = QTimer(self)
         self.semantic_delay.setSingleShot(True)
         self.semantic_delay.setInterval(700)
@@ -1193,6 +1192,7 @@ class MainWindow(QMainWindow):
         """Show `candidate`, a freshly opened PdfDocument, in place of the current one."""
         try:
             self.search_timer.stop()
+            self.cancel_semantic_search(forget=True)
             self.stop_stamp()
             self.document.close()
             self.document = candidate
@@ -1670,7 +1670,7 @@ class MainWindow(QMainWindow):
                 if not original or not (getattr(original,'_adf_owner_authenticated',False) or original.permissions & permission):
                     raise PermissionError('이 PDF는 소유자가 편집 또는 추출을 제한했습니다. 소유자 암호로 다시 열어 주세요.')
                 snapshot_path = folder/'document.pdf'
-                snapshot_path.write_bytes(self.document.tobytes())
+                self.document.write_snapshot(snapshot_path)
                 task['source'] = str(snapshot_path)
                 task['source_password'] = getattr(original,'_adf_password','')
                 task['original_source'] = self.document.path
@@ -2683,11 +2683,13 @@ class MainWindow(QMainWindow):
             if self.semantic_toggle.isChecked():
                 # Each query is embedded; wait until typing pauses or Enter.
                 self.search_count.setText('입력을 마치면 찾습니다')
-                self.semantic_delay.start()
+                if not self.searchbar.isHidden():
+                    self.semantic_delay.start()
             else:
                 self.search_count.setText('찾는 중…')
                 self.search_timer.start(150)
         else:
+            self.cancel_semantic_search()
             self.search_count.clear()
 
     def search_step(self):
@@ -2735,91 +2737,91 @@ class MainWindow(QMainWindow):
 
     def run_semantic_search(self):
         self.semantic_delay.stop()
-        if not self.search_input.text().strip() or not self.document.page_count:
+        query = self.search_input.text().strip()
+        if not query or not self.document.page_count:
             return
-        if self.semantic_job is not None:
-            # The running job finishes first and then starts this query.
-            self.semantic_pending = True
-            return
-        token = (self.document.path, id(self.document.doc), self.document.revision)
+        token = (id(self.document.doc), self.document.revision)
         if self.semantic_index is None or self.semantic_index['token'] != token:
-            self.semantic_timer.stop()
-            self.semantic_index = dict(token=token, passages=[], vectors=None, page=0)
-            self.semantic_step()
-        elif not self.semantic_timer.isActive():
-            self.start_semantic_job()
+            self.cancel_semantic_search(forget=True)
+            self.semantic_index = dict(token=token, key=uuid4().hex)
+        if self.semantic_job is not None and (query == self.semantic_query
+                                              or not self.semantic_service.queued(self)):
+            # Reuse the indexing work when only the query changed; a request
+            # still waiting behind another tab's is replaced by the newest query.
+            return
+        if self.semantic_service is None:
+            from .search_worker import search_service
+            self.semantic_service = search_service()
+            self.semantic_service.finished.connect(self.semantic_finished)
+        self.semantic_query = query
+        self.semantic_job = self.semantic_service.submit(self, self.semantic_index['key'], query)
+        self.search_count.setText('뜻 찾는 중…')
 
-    def semantic_step(self):
+    def semantic_passages(self):
         from .semantic_search import page_passages
-        index = self.semantic_index
-        stop = min(index['page']+8, self.document.page_count)
-        for number in range(index['page'], stop):
-            index['passages'] += [(number, rect, text) for rect, text in page_passages(self.document.doc[number])]
-        index['page'] = stop
-        if stop < self.document.page_count:
-            self.search_count.setText(f'글 모으는 중 {stop}/{self.document.page_count}쪽')
-            self.semantic_timer.start(0)
-        elif index['passages']:
-            self.start_semantic_job()
-        else:
-            self.search_count.setText('찾을 글자가 없습니다')
-            self.notice.showMessage('글자가 없는 페이지는 뜻으로 찾을 수 없습니다 · 스캔 문서는 OCR · MD로 내보내 확인하세요', 8000)
+        document = self.document
+        for start in range(0, document.page_count, 8):
+            stop = min(start + 8, document.page_count)
+            batch = []
+            for number in range(start, stop):
+                for rect, text in page_passages(document.doc[number]):
+                    batch.append((number, rect, text))
+                    if len(batch) >= 64:
+                        yield batch, number + 1
+                        batch = []
+            yield batch, stop
 
-    def start_semantic_job(self):
-        from .semantic_search import SearchJob
-        index = self.semantic_index
-        job = SearchJob(self.semantic_encoder, [text for _, _, text in index['passages']], index['vectors'],
-                        self.search_input.text().strip(), index['token'], self)
-        job.progressed.connect(lambda done, total, job=job: self.semantic_progress(job, done, total))
-        job.finished.connect(lambda job=job: self.semantic_finished(job))
-        self.semantic_job = job
-        self.semantic_pending = False
-        self.search_count.setText('뜻 찾는 중…' if index['vectors'] is not None else '뜻 색인 준비 중…')
-        job.start()
+    def semantic_batch(self, reset):
+        if self.semantic_index['token'] != (id(self.document.doc), self.document.revision):
+            raise InterruptedError('문서가 변경되었습니다.')
+        if reset:
+            self.semantic_batches = self.semantic_passages()
+        batch = next(self.semantic_batches, None)
+        if batch is None:
+            return [], True
+        passages, done = batch
+        self.search_count.setText(f'뜻 색인 {done}/{self.document.page_count}쪽')
+        return passages, False
 
-    def semantic_progress(self, job, done, total):
-        if job is self.semantic_job:
-            self.search_count.setText(f'뜻 색인 {done*100//total}%')
-
-    def semantic_finished(self, job):
-        job.deleteLater()
-        if job is not self.semantic_job:
+    def semantic_finished(self, number, reply):
+        if number != self.semantic_job:
             return
         self.semantic_job = None
-        if job.error is not None:
-            self.search_count.setText('검색 실패')
-            self.notice.showMessage(str(job.error), 7000)
-            return
-        self.semantic_encoder = job.encoder
-        index = self.semantic_index
-        current = index is not None and index['token'] == job.token
-        if current:
-            index['vectors'] = job.vectors
-        query = self.search_input.text().strip()
-        if self.semantic_pending or not current or job.query != query:
-            # The document or the query changed while this job ran.
-            self.semantic_pending = False
-            if query and self.semantic_toggle.isChecked():
+        self.semantic_batches = None
+        if self.semantic_index['token'] != (id(self.document.doc), self.document.revision):
+            self.cancel_semantic_search(forget=True)
+            if self.searchbar.isVisible() and self.semantic_toggle.isChecked():
                 self.run_semantic_search()
             return
-        self.search_matches = [(index['passages'][number][0], pymupdf.Rect(index['passages'][number][1])) for number in job.order]
+        if self.semantic_query != self.search_input.text().strip():
+            self.run_semantic_search()
+            return
+        if 'error' in reply:
+            self.search_count.setText('검색 실패')
+            self.notice.showMessage(reply['error'], 7000)
+            return
+        matches = reply['matches']
+        if not matches:
+            self.search_count.setText('찾을 글자가 없습니다')
+            self.notice.showMessage('글자가 없는 페이지는 뜻으로 찾을 수 없습니다 · 스캔 문서는 OCR · MD로 내보내 확인하세요', 8000)
+            return
+        self.search_matches = [(page, pymupdf.Rect(rect)) for page, rect, _ in matches]
         self.search_index = -1
         self.view.set_highlights(self.search_matches)
         self.next_match()
-        page, _, text = index['passages'][job.order[0]]
-        self.notice.showMessage(f'뜻이 가까운 순서로 {len(self.search_matches)}곳을 표시합니다 · 1위 {page+1}쪽: {text[:40]}', 8000)
+        page, _, text = matches[0]
+        self.notice.showMessage(f'뜻이 가까운 순서로 {len(self.search_matches)}곳을 표시합니다 · 1위 {page+1}쪽: {text}', 8000)
 
     def cancel_semantic_search(self, forget=False):
         self.semantic_delay.stop()
-        self.semantic_timer.stop()
-        self.semantic_pending = False
-        if self.semantic_job is not None:
-            # The thread stops after its current batch; its results are ignored.
-            self.semantic_job.cancelled = True
-            self.semantic_job = None
+        if self.semantic_service is not None:
+            drop = self.semantic_index['key'] if forget and self.semantic_index is not None else None
+            self.semantic_service.cancel(self, drop)
+        self.semantic_job = None
+        self.semantic_query = None
+        self.semantic_batches = None
         if forget:
             self.semantic_index = None
-            self.semantic_encoder = None
 
     def print_document(self):
         from PySide6.QtCore import QRectF, QSizeF
@@ -3646,16 +3648,16 @@ class MainWindow(QMainWindow):
             dialog.close()
         self.search_timer.stop()
         self.cancel_semantic_search(forget=True)
-        from .semantic_search import SearchJob
-        for job in self.findChildren(SearchJob):
-            # A cancelled job stops after its current batch; it must end before its parent.
-            job.wait(5000)
         self.view.clear_text_selection()
         self.release_edit_font()
         self.view.pen.cancel()
         self.view.clear_ink_selection()
         self.view.render_timer.stop()
         self.thumbnails.timer.stop()
+        # The reuse caches share one budget with the open tabs; a closed tab
+        # must not hold its share until Qt deletes the widgets.
+        self.view.cache.clear()
+        self.thumbnails.cache.clear()
         self.document.close()
         if self.stamp_temp:
             self.stamp_temp.cleanup()
@@ -3681,35 +3683,6 @@ def _kill_worker_process_tree(process_id):
             os.kill(process_id,signal.SIGKILL)
         except ProcessLookupError:
             pass
-
-
-def _restrict_worker_directory(folder):
-    """Keep snapshots and short-lived password requests private to this user."""
-    if os.name != 'nt':
-        os.chmod(folder,0o700)
-        return
-    import ctypes
-    from ctypes import wintypes
-    security = ctypes.WinDLL('advapi32',use_last_error=True)
-    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
-        wintypes.LPCWSTR,wintypes.DWORD,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(wintypes.DWORD)]
-    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
-    security.SetFileSecurityW.argtypes = [wintypes.LPCWSTR,wintypes.DWORD,ctypes.c_void_p]
-    security.SetFileSecurityW.restype = wintypes.BOOL
-    kernel = ctypes.WinDLL('kernel32',use_last_error=True)
-    kernel.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel.LocalFree.restype = ctypes.c_void_p
-    descriptor = ctypes.c_void_p()
-    # A protected DACL grants inheritable full access only to the owner. This
-    # changes this newly created job folder, never the system temp directory.
-    if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            'D:P(A;OICI;FA;;;OW)',1,ctypes.byref(descriptor),None):
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        if not security.SetFileSecurityW(str(folder),0x80000004,descriptor):
-            raise ctypes.WinError(ctypes.get_last_error())
-    finally:
-        kernel.LocalFree(descriptor)
 
 
 def _publish_worker_outputs(outputs,job_folder):
@@ -3759,6 +3732,9 @@ def _publish_worker_outputs(outputs,job_folder):
 def execute_worker(path):
     request = Path(path).resolve()
     task = json.loads(request.read_text(encoding='utf-8'))
+    # Runs only in its own worker process: whatever it or a library puts in
+    # TEMP lands in the job folder, which the parent removes even after a kill.
+    tempfile.tempdir = str(request.parent)
     try:
         operation = task['operation']
         if operation not in {'merge','split','compress','extract'}:
@@ -3780,6 +3756,14 @@ def execute_worker(path):
             merge_pdfs(task['paths'],staged,passwords=task.get('passwords'),selected_ranges=task.get('selected_ranges'))
             result = str(final)
             outputs.append({'staged':str(staged),'destination':str(final)})
+        elif operation=='compress':
+            staged = staging/'compressed.pdf'
+            result = compress_pdf(task['source'], staged, **task['options'],
+                                  source_password=task.get('source_password'), prepared_source=True)
+            result['path'] = str(final)
+            if 'original_size' in task:
+                result['original_size'] = task['original_size']
+            outputs.append({'staged':str(staged),'destination':str(final)})
         else:
             # Reauthenticate the encrypted snapshot. The engine therefore sees
             # the original owner/user permission distinction, including PDFs
@@ -3796,17 +3780,10 @@ def execute_worker(path):
                             raise FileExistsError(f'같은 이름의 파일이 이미 있습니다: {Path(destination).name}')
                         result.append(destination)
                         outputs.append({'staged':staged,'destination':destination})
-                elif operation=='extract':
+                else:
                     staged = staging/'extracted.pdf'
                     extract_pdf(document, task['pages'], staged)
                     result = str(final)
-                    outputs.append({'staged':str(staged),'destination':str(final)})
-                else:
-                    staged = staging/'compressed.pdf'
-                    result = compress_pdf(document,staged,**task['options'])
-                    result['path'] = str(final)
-                    if 'original_size' in task:
-                        result['original_size'] = task['original_size']
                     outputs.append({'staged':str(staged),'destination':str(final)})
         payload = {'result':result,'pending_outputs':outputs}
         if not task.get('defer_publish',False):
@@ -3873,6 +3850,7 @@ def main():
     parser.add_argument('--markdown-worker')
     parser.add_argument('--hwpx-worker')
     parser.add_argument('--compare-worker')
+    parser.add_argument('--search-worker')
     parser.add_argument('--smoke-test')
     parser.add_argument('--help-section', choices=['guide', 'licenses', 'sources'])
     parser.add_argument('--update-now', action='store_true', help=argparse.SUPPRESS)
@@ -3891,6 +3869,9 @@ def main():
     if args.compare_worker:
         from .comparison import comparison_worker
         return comparison_worker(args.compare_worker)
+    if args.search_worker:
+        from .search_worker import search_worker
+        return search_worker(args.search_worker)
     app = ADFApplication(sys.argv[:1])
     app.setApplicationName('ADF')
     app.setOrganizationName('ADF')

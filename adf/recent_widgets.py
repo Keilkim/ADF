@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -14,7 +14,7 @@ from .viewer import page_pixmap
 HISTORY_KEY = 'recent'
 VIEW_KEY = 'home/recent_view'
 HISTORY_LIMIT = 48
-PAGE_SIZE = 8
+VISIBLE_RECENT = 8
 PREVIEW_SIZE = QSize(190, 128)
 
 
@@ -114,6 +114,12 @@ class RecentEntry(QToolButton):
             pixmap = first_page_preview(self.path) if version is not None else None
             self.preview.setPixmap(self.placeholder if pixmap is None else pixmap)
 
+    def release_preview(self):
+        if self.preview_version is not None:
+            self.preview.setPixmap(self.placeholder)
+            self.preview_version = None
+        self.preview_pending = True
+
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.click()
@@ -131,7 +137,6 @@ class RecentDocuments(QStackedWidget):
         self.settings = settings
         self.paths = []
         self.entries = {}
-        self.limit = PAGE_SIZE
         self.gallery = True
         self.setObjectName('emptyWorkspace')
         self.empty = empty
@@ -177,10 +182,6 @@ class RecentDocuments(QStackedWidget):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(16)
         content_layout.addLayout(self.grid)
-        self.more = QPushButton('더 보기')
-        self.more.setObjectName('recentMore')
-        self.more.clicked.connect(self.show_more)
-        content_layout.addWidget(self.more, 0, Qt.AlignmentFlag.AlignHCenter)
         content_layout.addStretch(1)
         self.scroll.setWidget(self.content)
         layout.addWidget(self.scroll, 1)
@@ -200,6 +201,8 @@ class RecentDocuments(QStackedWidget):
         self.refresh()
 
     def hideEvent(self, event):
+        # Previews stay in memory with their file version; showing home again
+        # re-renders only the visible files that changed on disk.
         self.preview_timer.stop()
         super().hideEvent(event)
 
@@ -212,8 +215,6 @@ class RecentDocuments(QStackedWidget):
             if gallery != self.gallery or not paths:
                 self.scroll.verticalScrollBar().setValue(0)
             self.paths, self.gallery = paths, gallery
-            if not paths:
-                self.limit = PAGE_SIZE
             self.view_buttons[gallery].setChecked(True)
             self.setCurrentWidget(self.recent if paths else self.empty)
             self.update_entries()
@@ -227,18 +228,8 @@ class RecentDocuments(QStackedWidget):
         self.refresh()
         self.viewChanged.emit()
 
-    def show_more(self):
-        previous = len(self.entries)
-        if previous >= len(self.paths):
-            return
-        self.limit += PAGE_SIZE
-        self.update_entries()
-        first_added = self.entries[self.paths[previous]]
-        first_added.setFocus(Qt.FocusReason.OtherFocusReason)
-        QTimer.singleShot(0, first_added, lambda: self.scroll.ensureWidgetVisible(first_added, 0, 12))
-
     def update_entries(self):
-        shown = self.paths[:self.limit]
+        shown = self.paths[:VISIBLE_RECENT]
         old, self.entries = self.entries, {}
         for path in shown:
             entry = old.pop(path, None)
@@ -247,13 +238,14 @@ class RecentDocuments(QStackedWidget):
                 entry.clicked.connect(lambda _checked, path=path: self.openRequested.emit(path))
                 entry.show()
             entry.preview.setVisible(self.gallery)
+            if not self.gallery:
+                entry.release_preview()
             self.entries[path] = entry
         for entry in old.values():
             entry.hide()
             entry.deleteLater()
-        self.more.setVisible(len(shown) < len(self.paths))
         self.reflow(self.scroll.viewport().width())
-        focus_order = [*self.view_buttons.values(), *self.entries.values(), self.more]
+        focus_order = [*self.view_buttons.values(), *self.entries.values()]
         for previous, following in zip(focus_order, focus_order[1:]):
             QWidget.setTabOrder(previous, following)
 

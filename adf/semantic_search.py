@@ -11,7 +11,6 @@ import re
 import sys
 
 import numpy as np
-from PySide6.QtCore import QThread, Signal
 
 MODEL_FILE = 'multilingual-e5-small.onnx'
 VOCABULARY_FILE = 'sentencepiece.bpe.model'
@@ -96,30 +95,3 @@ class Encoder:
 def rank(query: np.ndarray, passages: np.ndarray, limit: int = LIMIT) -> list[int]:
     """Passage indices, most similar first."""
     return [int(index) for index in np.argsort(-(passages @ query), kind='stable')[:limit]]
-
-
-class SearchJob(QThread):
-    """Embeds the passages once per document revision, then the query, off the UI thread.
-
-    ONNX Runtime releases the GIL while it runs. Cancellation takes effect
-    between batches; the owner reads the results after finished.
-    """
-    progressed = Signal(int, int)
-
-    def __init__(self, encoder, passages, vectors, query, token, parent=None):
-        super().__init__(parent)
-        self.encoder, self.passages, self.vectors = encoder, passages, vectors
-        self.query, self.token = query, token
-        self.cancelled = False
-        self.order, self.error = [], None
-
-    def run(self):
-        try:
-            if self.encoder is None:
-                self.encoder = Encoder()
-            if self.vectors is None:
-                self.vectors = self.encoder.encode(self.passages, 'passage', lambda: self.cancelled,
-                                                   lambda done: self.progressed.emit(done, len(self.passages)))
-            self.order = rank(self.encoder.encode([self.query], 'query')[0], self.vectors)
-        except Exception as error:
-            self.error = error

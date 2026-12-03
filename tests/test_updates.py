@@ -21,6 +21,7 @@ import pymupdf
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+from shiboken6 import isValid
 
 from adf import updates
 from adf.updates import (Package, UpdateService, choose_package, installer_arguments, is_newer, parse_sums,
@@ -1307,7 +1308,7 @@ class TabbedUpdateTests(unittest.TestCase):
         self.assertEqual(session['paths'], [self.paths['charlie'], self.paths['alpha'], self.paths['bravo']])
         self.assertLess(abs(time.time() - session['time']), 60)
         self.assertEqual(self.manager.hosts, [])
-        self.assertFalse(self.host.isVisible())
+        self.assertFalse(isValid(self.host) and self.host.isVisible())
         self.assertFalse(other.isVisible())
         self.assertEqual(other.tabs(), [charlie], 'the installing tab stays until XDF quits')
         self.assertTrue(self.manager.installing())

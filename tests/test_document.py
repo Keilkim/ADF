@@ -1,8 +1,14 @@
 """Integration checks use real PDFs, including encryption and shared images."""
 
 import io
+import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +16,7 @@ from PIL import Image
 import pymupdf
 
 from adf.document import PdfDocument, PasswordRequired, compress_pdf, merge_pdfs, parse_ranges, replace_page_text, split_pdf
+from adf.private_files import WorkingPdf
 from adf.text_groups import text_group_at
 
 
@@ -551,7 +558,8 @@ class DocumentTests(unittest.TestCase):
     def test_compression_retains_search_in_images_mode_and_rasterizes_explicitly(self):
         for mode in ("images", "raster"):
             output = self.root / f"{mode}.pdf"
-            stats = compress_pdf(self.model, output, mode=mode, dpi=72, target_mb=.0001)
+            with patch.object(pymupdf.Document, 'tobytes', side_effect=AssertionError('compression copied a PDF to RAM')):
+                stats = compress_pdf(self.model, output, mode=mode, dpi=72, target_mb=.0001)
             self.assertEqual(stats["output_size"], output.stat().st_size)
             self.assertFalse(stats["target_met"])
             with pymupdf.open(output) as doc:
@@ -559,12 +567,321 @@ class DocumentTests(unittest.TestCase):
                 self.assertEqual(bool(doc[0].search_for("First page")), mode == "images")
         self.assertEqual(self.source.read_bytes(), self.original)
 
+    def working_copy(self, source, password=None):
+        """Open `source` the way the loader opens a file over the memory limit."""
+        working = WorkingPdf()
+        shutil.copyfile(source, working.path)
+        self.model.open_working_pdf(working, source, password)
+        self.assertIs(self.model._working_pdf, working)
+        return working
+
+    def test_saving_a_working_copy_document_never_holds_the_pdf_in_ram(self):
+        for name, password in (("plain", None), ("encrypted", "owner")):
+            with self.subTest(name):
+                source = self.encrypted() if password else self.source
+                working = self.working_copy(source, password)
+                self.model.rotate([0], 90)
+                output = self.root / f"saved-{name}.pdf"
+                with patch.object(pymupdf.Document, "tobytes", side_effect=AssertionError("save copied the PDF to RAM")):
+                    saved_path = self.model.save(output)
+                # save() resolves the path; CI temp folders may be 8.3 short names.
+                self.assertTrue(os.path.samefile(saved_path, output), (saved_path, str(output)))
+                self.assertFalse(self.model.dirty)
+                self.assertTrue(working.path.is_file(), "the open document still reads its working copy")
+                with pymupdf.open(output) as saved:
+                    self.assertEqual(saved.needs_pass, bool(password))
+                    if password:
+                        self.assertTrue(saved.authenticate("user"))
+                        self.assertFalse(saved.permissions & pymupdf.PDF_PERM_MODIFY)
+                    self.assertEqual(saved.page_count, 3)
+                    self.assertEqual(saved[0].rotation, 90)
+                    self.assertEqual(saved[1].get_text().strip(), "Second page")
+                self.assertEqual(list(self.root.glob(".adf-*")), [])
+                self.model.close()
+                self.assertFalse(working.path.exists())
+
+    def test_a_broken_working_copy_error_names_the_original_file(self):
+        broken = self.root / "broken.pdf"
+        broken.write_bytes(b"%PDF-1.7\n" + bytes(range(256)) * 20)
+        working = WorkingPdf()
+        try:
+            shutil.copyfile(broken, working.path)
+            with self.assertRaises(Exception) as raised:
+                self.model.open_working_pdf(working, broken)
+            message = str(raised.exception)
+            self.assertNotIn(Path(working.directory.name).name, message)
+            self.assertIn("broken.pdf", message)
+            self.assertEqual(self.labels(), ["First page", "Second page", "Third page"])
+        finally:
+            working.close()
+
+    def test_a_failed_undo_from_a_working_copy_names_the_original_file(self):
+        import adf.document as document_module
+        self.working_copy(self.source)
+        self.model.rotate([0], 90)
+        made = []
+
+        class ObservedFile(WorkingPdf):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        def broken_copy(source, destination):
+            Path(destination).write_bytes(b"%PDF-1.7\n" + bytes(range(256)) * 20)
+
+        real_open = document_module._open_pdf
+
+        def failing_open(source, password=None, *, file_backed=False):
+            if file_backed:
+                # MuPDF may quote the path in any of these spellings.
+                raise RuntimeError(f"cannot open {source}; '{Path(source).as_posix()}'; {str(source)!r}")
+            return real_open(source, password, file_backed=file_backed)
+
+        failures = {
+            "broken copy": patch.object(document_module.shutil, "copyfile", broken_copy),
+            "path in error": patch.object(document_module, "_open_pdf", failing_open),
+        }
+        for name, failure in failures.items():
+            with self.subTest(name):
+                made.clear()
+                with patch.object(document_module, "WorkingPdf", ObservedFile), failure:
+                    with self.assertRaises(Exception) as raised:
+                        self.model.undo()
+                self.assertEqual(len(made), 1, "undo did not restore through a working copy")
+                message = str(raised.exception)
+                self.assertNotIn(Path(made[0].directory.name).name, message)
+                self.assertNotIn(str(made[0].path), message)
+                self.assertTrue("source.pdf" in message, message)
+                self.assertFalse(Path(made[0].directory.name).exists(), "the failed copy was left behind")
+                self.assertEqual(self.model.doc[0].rotation, 90)
+                self.assertEqual(self.labels(), ["First page", "Second page", "Third page"])
+        self.assertTrue(self.model.undo())
+        self.assertEqual(self.model.doc[0].rotation, 0)
+
+    def test_a_failed_undo_from_memory_never_names_the_history_folder(self):
+        self.model.rotate([0], 90)
+        self.assertIsNone(self.model._working_pdf, "the document should be read from memory")
+        snapshot = self.model._undo[-1].path
+        snapshot.unlink()
+        with self.assertRaises(OSError) as raised:
+            self.model.undo()
+        message = str(raised.exception)
+        self.assertNotIn(snapshot.parent.name, message)
+        self.assertNotIn(snapshot.name, message)
+        self.assertIn("source.pdf", message)
+        self.assertIsNone(raised.exception.__context__)
+        self.assertEqual(self.model.doc[0].rotation, 90)
+        self.assertEqual(self.labels(), ["First page", "Second page", "Third page"])
+
+    def compress_leftovers(self):
+        return list(self.root.glob(".adf-*"))
+
+    def test_compressing_without_an_open_document_explains_itself(self):
+        with self.assertRaisesRegex(ValueError, "먼저 PDF 파일을 열어 주세요"):
+            compress_pdf(PdfDocument(), self.root / "empty.pdf")
+        self.assertFalse((self.root / "empty.pdf").exists())
+        self.assertEqual(self.compress_leftovers(), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_compressed_output_has_the_folders_inherited_access(self):
+        def entries(path):
+            lines = subprocess.run(["icacls", str(path)], capture_output=True).stdout.decode("mbcs", "replace").splitlines()
+            return sorted([lines[0][len(str(path)):].strip()] + [line.strip() for line in lines[1:] if line.startswith(" ")])
+        output = self.root / "compressed.pdf"
+        compress_pdf(self.model, output, mode="images", dpi=72)
+        expected = entries(self.source)
+        self.assertTrue(expected and all("(I)" in entry for entry in expected), expected)
+        self.assertEqual(entries(output), expected)
+
+    def test_a0_raster_at_300_dpi_keeps_resolution_and_placement(self):
+        a0 = pymupdf.paper_rect("a0")
+        source = self.root / "a0.pdf"
+        with pymupdf.open() as doc:
+            doc.new_page(width=a0.width, height=a0.height).insert_text((100, 200), "A0 poster", fontsize=96)
+            doc.save(source)
+        output = self.root / "a0-raster.pdf"
+        stats = compress_pdf(str(source), output, mode="raster", dpi=300, quality=60)
+        self.assertEqual((stats["dpi"], stats["quality"]), (300, 60))
+        expected = (a0 * pymupdf.Matrix(300 / 72, 300 / 72)).irect
+        self.assertEqual((expected.width, expected.height), (9934, 14042))
+        with pymupdf.open(output) as doc:
+            self.assertEqual(doc.page_count, 1)
+            page = doc[0]
+            self.assertEqual(page.rect, a0)
+            self.assertEqual(page.mediabox, a0)
+            (image,) = page.get_images()
+            self.assertEqual((image[2], image[3]), (expected.width, expected.height))
+            (placed,) = page.get_image_rects(image[0])
+            self.assertTrue(all(abs(a - b) < .01 for a, b in zip(placed, a0)), placed)
+            self.assertEqual(page.get_text().strip(), "")
+        self.assertEqual(stats["output_size"], output.stat().st_size)
+        self.assertEqual(self.compress_leftovers(), [])
+
+    def test_failed_compression_leaves_no_partial_result(self):
+        output = self.root / "failed.pdf"
+        real_save = pymupdf.Document.save
+
+        def fail_candidate(doc, filename, *args, **kwargs):
+            if Path(str(filename)).name != "source.pdf":
+                raise RuntimeError("simulated disk full")
+            return real_save(doc, filename, *args, **kwargs)
+
+        failures = [
+            ("candidate save", patch.object(pymupdf.Document, "save", fail_candidate), RuntimeError),
+            ("publish", patch("adf.document.os.link", side_effect=OSError("simulated publish error")), OSError),
+            ("access", patch("adf.document.inherit_folder_access", side_effect=OSError("simulated ACL error")), OSError),
+        ]
+        for name, failure, kind in failures:
+            with self.subTest(name), failure, self.assertRaises(kind):
+                compress_pdf(self.model, output, mode="raster", dpi=72, target_mb=.0001)
+            self.assertFalse(output.exists())
+            self.assertEqual(self.compress_leftovers(), [])
+        compress_pdf(self.model, output, mode="raster", dpi=72)
+        self.assertTrue(output.is_file())
+        self.assertEqual(self.compress_leftovers(), [])
+
+    def test_canceled_compression_worker_leaves_no_partial_result(self):
+        # Compression is canceled by ending its worker process; the parent
+        # removes the job folder, which holds every candidate.
+        from adf.app import _kill_worker_process_tree, _restrict_worker_directory
+        source = self.root / "many.pdf"
+        with pymupdf.open() as doc:
+            for index in range(40):
+                doc.new_page().insert_text((50, 80), f"Page {index}")
+            doc.save(source)
+        output = self.root / "output"
+        output.mkdir()
+        with tempfile.TemporaryDirectory(prefix="adf-job-") as job:
+            job = Path(job)
+            _restrict_worker_directory(job)
+            request = job / "task.json"
+            request.write_text(json.dumps({
+                "operation": "compress", "source": str(source), "output": str(output / "small.pdf"),
+                "options": {"mode": "raster", "dpi": 300, "quality": 90}, "result": str(job / "result.json"),
+            }), encoding="utf-8")
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / "main.py"), "--worker", str(request)]
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            try:
+                deadline = time.monotonic() + 30
+                while process.poll() is None and time.monotonic() < deadline:
+                    if list(job.glob("exports-*/.adf-compress-*")):
+                        break
+                    time.sleep(.01)
+                self.assertIsNone(process.poll(), "compression finished before it could be canceled")
+                _kill_worker_process_tree(process.pid)
+                process.wait(timeout=10)
+            finally:
+                if process.poll() is None:
+                    _kill_worker_process_tree(process.pid)
+                    process.wait(timeout=10)
+            self.assertFalse((job / "result.json").exists())
+        self.assertFalse(job.exists())
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertEqual(self.compress_leftovers(), [])
+
+    def test_killed_split_or_extract_worker_leaves_no_working_copies(self):
+        # Canceling kills the worker, so no finally block in it runs. Every copy
+        # it made must be inside the job folder the parent removes, never TEMP.
+        from adf.app import _restrict_worker_directory
+        repo = Path(__file__).resolve().parents[1]
+        # The worker dies in the first output save, while its copies exist,
+        # right after a library-style temporary file that names no folder.
+        child = ("import os,sys,tempfile; sys.path.insert(0, sys.argv[1]); import adf.document as d; "
+                 "d._atomic_save = lambda *a, **k: (tempfile.mkstemp(prefix='library-'), "
+                 "tempfile.mkdtemp(prefix='library-'), os._exit(9)); "
+                 "from adf.app import execute_worker; execute_worker(sys.argv[2])")
+        temp = self.root / "temp"
+        temp.mkdir()
+        env = dict(os.environ, TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
+        output = self.root / "output"
+        output.mkdir()
+        tasks = {
+            "split": {"groups": [[0], [1, 2]], "output_dir": str(output), "stem": "part"},
+            "extract": {"pages": [1], "output": str(output / "extracted.pdf")},
+        }
+        for operation, fields in tasks.items():
+            with self.subTest(operation), tempfile.TemporaryDirectory(prefix="adf-job-") as job:
+                job = Path(job)
+                _restrict_worker_directory(job)
+                request = job / "task.json"
+                request.write_text(json.dumps(dict(fields, operation=operation, source=str(self.source),
+                    result=str(job / "result.json"), defer_publish=True)), encoding="utf-8")
+                code = subprocess.run([sys.executable, "-c", child, str(repo), str(request)], env=env, cwd=repo,
+                                      capture_output=True, timeout=60).returncode
+                self.assertEqual(code, 9, "the worker did not reach its first output save")
+                self.assertTrue(list(job.rglob("document.pdf")), "the worker made no working copy")
+                self.assertEqual(len(list(job.glob("library-*"))), 2, "TEMP files did not go to the job folder")
+                self.assertEqual(list(temp.iterdir()), [])
+            self.assertFalse(job.exists())
+            self.assertEqual(list(output.iterdir()), [])
+
     def test_search_returns_page_and_rectangle(self):
         matches = self.model.search("Second")
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0][0], 1)
         self.assertIsInstance(matches[0][1], pymupdf.Rect)
         self.assertEqual(self.model.search("  "), [])
+
+
+class StaleWorkingFolderTests(unittest.TestCase):
+    """Working copies a killed XDF left in TEMP are removed, nothing else."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix="adf-test-")
+        self.root = Path(self.folder.name)
+        self.addCleanup(self.folder.cleanup)
+
+    def working_folder(self, name):
+        folder = self.root / name
+        folder.mkdir()
+        with pymupdf.open() as doc:
+            doc.new_page()
+            doc.save(folder / "document.pdf")
+        return folder
+
+    @unittest.skipUnless(os.name == "nt", "Windows keeps open files from deletion")
+    def test_only_old_unused_working_folders_are_removed(self):
+        import _winapi
+        from adf.private_files import STALE_WORKING_SECONDS, remove_stale_working_folders
+        now = time.time() + 10 * STALE_WORKING_SECONDS  # everything below is old by then
+        stale = self.working_folder("adf-pdf-stale")
+        recent = self.working_folder("adf-pdf-recent")
+        os.utime(recent, (now - 60, now - 60))
+        busy = self.working_folder("adf-pdf-busy")
+        kept = [recent, busy, self.working_folder(".adf-pdf-hidden"), self.working_folder("adf-history-old"),
+                self.working_folder("other-adf-pdf-old")]
+        plain = self.root / "adf-pdf-file.pdf"
+        plain.write_bytes(b"not a folder")
+        outside = self.working_folder("outside")
+        junction = self.root / "adf-pdf-junction"
+        _winapi.CreateJunction(str(outside), str(junction))
+        self.addCleanup(lambda: os.path.lexists(junction) and os.rmdir(junction))
+        with pymupdf.open(busy / "document.pdf") as open_document:
+            removed = remove_stale_working_folders(self.root, now=now)
+            self.assertEqual(open_document.page_count, 1)
+        self.assertEqual([os.path.normcase(os.path.realpath(path)) for path in removed],
+                         [os.path.normcase(os.path.realpath(stale))])
+        self.assertFalse(stale.exists())
+        for folder in kept:
+            self.assertTrue((folder / "document.pdf").is_file(), folder.name)
+        self.assertTrue(plain.is_file())
+        self.assertTrue(os.path.lexists(junction))
+        self.assertTrue((outside / "document.pdf").is_file(), "the sweep followed a junction")
+        self.assertEqual(remove_stale_working_folders(self.root / "missing", now=now), [])
+
+    def test_the_first_temp_working_copy_sweeps_once_and_never_fails_for_it(self):
+        import adf.private_files as private_files
+        with patch.object(private_files, "_stale_swept", False), \
+                patch.object(private_files, "remove_stale_working_folders", side_effect=OSError("busy")) as sweep:
+            in_job = WorkingPdf(self.root)
+            in_job.close()
+            sweep.assert_not_called()
+            for _ in range(2):
+                working = WorkingPdf()
+                self.assertTrue(Path(working.directory.name).is_dir())
+                working.close()
+            sweep.assert_called_once_with()
 
 
 if __name__ == "__main__":

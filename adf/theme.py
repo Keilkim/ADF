@@ -214,7 +214,7 @@ QLabel#emptyTitle { font-size: 13pt; font-weight: 600; color: #667180; }
 QLabel#recentHeading { font-size: 19pt; font-weight: 650; color: #222c3b; }
 QScrollArea#recentScroll, QScrollArea#recentScroll QWidget#qt_scrollarea_viewport { background: #e9edf3; }
 QToolButton#recentView { padding: 6px 10px; }
-QToolButton#recentView:focus, QPushButton#recentMore:focus { border-color: @ACCENT@; }
+QToolButton#recentView:focus { border-color: @ACCENT@; }
 QToolButton#recentEntry {
     padding: 0; border-radius: 12px; background: #f8fafc; border: 1px solid #d9e0ea;
 }
@@ -224,8 +224,6 @@ QToolButton#recentEntry:pressed { background: @ACCENT_SOFT@; }
 QLabel#recentPreview { background: #edf1f6; border-radius: 6px; }
 QLabel#recentName { font-weight: 600; }
 QLabel#recentPath { font-size: 9pt; color: #5c687b; }
-QPushButton#recentMore { background: #f8fafc; border-color: #d4dce7; }
-QPushButton#recentMore:hover { background: #ffffff; }
 QLabel#title { font-size: 27pt; font-weight: 650; color: #222c3b; }
 QLabel#eyebrow { color: @ACCENT_TEXT@; font-size: 9pt; font-weight: 600; }
 QLabel#introBrand { color: @ACCENT@; font-size: 13pt; font-weight: 700; }

@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -124,8 +125,12 @@ class FullscreenTests(unittest.TestCase):
         self.move(edges['bottom'])
         QTest.qWait(220)
         self.move(view.viewport().rect().center())
-        QTest.qWait(280)
         panel = self.full.panels['bottom']
+        deadline = time.monotonic() + 1
+        while panel.opened and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertFalse(panel.opened)
+        panel.animation.setCurrentTime(panel.animation.duration() // 2)
         self.assertGreater(panel.progress, 0)
         self.assertLess(panel.progress, 1)
         self.move(edges['bottom'])
