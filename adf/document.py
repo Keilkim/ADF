@@ -76,10 +76,12 @@ class PasswordRequired(ValueError):
         super().__init__("암호가 맞지 않습니다." if incorrect else "PDF 암호를 입력해 주세요.")
 
 
-def _open_pdf(source: str | Path | bytes, password: str | None = None) -> pymupdf.Document:
+def _open_pdf(source: str | Path | bytes | bytearray | memoryview, password: str | None = None) -> pymupdf.Document:
     # Reading into memory releases the source file handle, allowing an atomic
     # replace on Windows while the document remains open in the application.
-    data = source if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
+    # PyMuPDF reads a memoryview in place; bytes and bytearray it copies.
+    in_memory = isinstance(source, (bytes, bytearray, memoryview))
+    data = source if in_memory else Path(source).read_bytes()
     doc = pymupdf.open(stream=data, filetype="pdf")
     try:
         if not doc.is_pdf:
@@ -88,7 +90,7 @@ def _open_pdf(source: str | Path | bytes, password: str | None = None) -> pymupd
         if doc.needs_pass or password is not None:
             auth = doc.authenticate(password or "")
             if not auth:
-                raise PasswordRequired("" if isinstance(source, (bytes, bytearray)) else str(source), password is not None)
+                raise PasswordRequired("" if in_memory else str(source), password is not None)
         if doc.page_count < 1:
             raise ValueError("페이지가 없는 PDF입니다.")
         doc._adf_password = password or ""
@@ -195,6 +197,8 @@ class PdfDocument:
         self._page_sizes = {}
         self._page_sizes_revision = -1
         self.opening_preview = None
+        # The buffer MuPDF reads in place after open_bytes; never resized.
+        self._stream: bytearray | None = None
 
     @property
     def page_count(self) -> int:
@@ -247,6 +251,25 @@ class PdfDocument:
         self._page_sizes = {i: tuple(size) for i, size in enumerate(sizes)}
         self._page_sizes_revision = self.revision
 
+    def open_bytes(self, data: bytearray, path, password=None) -> None:
+        """Adopt bytes read by the loader without copying them.
+
+        MuPDF reads `data` through a memoryview for as long as the document is
+        open, so the buffer is kept here and must not be resized. Page sizes
+        stay lazy; page_size measures each page on first use.
+        """
+        try:
+            new_doc = _open_pdf(memoryview(data), password)
+        except PasswordRequired as error:
+            error.path = str(path)
+            raise
+        self.close()
+        self.doc = new_doc
+        self._stream = data
+        self.path = str(Path(path).expanduser().resolve())
+        self._state = self._saved_state = self._serial = 0
+        self.revision += 1
+
     def page_size(self, index):
         if self._page_sizes_revision != self.revision:
             self._page_sizes.clear()
@@ -260,6 +283,7 @@ class PdfDocument:
         if self.doc is not None:
             self.doc.close()
             self.doc = None
+        self._stream = None
         self.path = None
         self._undo.clear()
         self._redo.clear()
@@ -299,6 +323,8 @@ class PdfDocument:
         replacement._adf_owner_authenticated = getattr(original, "_adf_owner_authenticated", False)
         self.doc = replacement
         original.close()
+        # The snapshot was read from disk; the loader's buffer is no longer used.
+        self._stream = None
         self._state = snapshot.state
 
     def _trim_history(self) -> None:

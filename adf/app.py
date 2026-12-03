@@ -10,7 +10,7 @@ import time
 import traceback
 
 import pymupdf
-from PySide6.QtCore import Qt, QSize, QTimer, QSettings, QStandardPaths, QUrl, QProcess, QByteArray, QBuffer, QIODevice, QEvent, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, QSettings, QStandardPaths, QUrl, QProcess, QByteArray, QBuffer, QIODevice, QEvent, QObject, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeySequence, QPixmap, QPainter, QPageSize, QPageLayout
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QToolButton, QButtonGroup, QStackedWidget, QFrame,
@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QProgressDialog, QDialog, QDialogButtonBox, QFormLayout, QCheckBox)
 from PySide6.QtPrintSupport import QPrinter, QPrintDialog
 
-from .document import PdfDocument, PasswordRequired, merge_pdfs, split_pdf, compress_pdf, extract_pdf
+from .document import PdfDocument, merge_pdfs, split_pdf, compress_pdf, extract_pdf
 from . import __version__, pinch
 from .theme import apply_theme, icon
 from .brand import NAME, ACCENT_PDF
 from .viewer import PdfView, ThumbnailList, page_pixmap
+from .recent_widgets import HISTORY_KEY, RecentDocuments, remember_recent
 from .sidebar_widgets import PageSidebar
 from .fonts import original_font, installed_font, normal_name
 
@@ -263,11 +264,27 @@ class AdaptiveToolbar(QFrame):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, smoke=False):
+    # Emitted with the LoadingSkeleton each time a PDF starts to open.
+    loadingStarted = Signal(object)
+    # Emitted once each load ends: True when the new document is shown.
+    loadingEnded = Signal(bool)
+
+    def __init__(self, smoke=False, manager=None):
         super().__init__()
         self.smoke = smoke
+        # A WindowManager makes this window a tab of a DocumentHost; the manager
+        # then decides geometry, the first-run introduction and updates.
+        self.manager = manager
+        self.close_without_saving = False
+        self.floating_stamps_hidden = False
+        self.view_unsettled = False
+        if manager is not None:
+            self.setWindowFlags(Qt.WindowType.Widget)
         self.document = PdfDocument()
-        self.settings = QSettings('ADF', 'ADF') if not smoke else QSettings(str(Path(tempfile.gettempdir())/'adf-smoke-settings.ini'), QSettings.Format.IniFormat)
+        if manager is not None:
+            self.settings = manager.settings
+        else:
+            self.settings = QSettings('ADF', 'ADF') if not smoke else QSettings(str(Path(tempfile.gettempdir())/'adf-smoke-settings.ini'), QSettings.Format.IniFormat)
         self.intro_dialog = None
         self.help_dialogs = {}
         self.intro_timer = QTimer(self)
@@ -286,7 +303,17 @@ class MainWindow(QMainWindow):
         self._updating_text_controls = False
         self.worker = None
         self.worker_temp = None
+        # While a PDF opens: its PdfLoader and path. loading_dialog is the
+        # LoadingSkeleton then, so every "busy" check also covers loading.
         self.loading_dialog = None
+        self.loading = None
+        self.loading_path = None
+        self.loading_result = None
+        self.loading_return = 0
+        self.loading_loop = None
+        self.loading_reveal = QTimer(self)
+        self.loading_reveal.setSingleShot(True)
+        self.loading_reveal.timeout.connect(self.show_loading_page)
         self.markdown_progress = None
         self.search_matches = []
         self.search_index = -1
@@ -326,6 +353,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(shell)
         self.build_home()
         self.build_editor()
+        from .skeleton import LoadingSkeleton
+        self.loading_page = LoadingSkeleton()
+        self.loading_page.cancelRequested.connect(self.cancel_loading)
+        self.stack.addWidget(self.loading_page)
         from .fullscreen import FullscreenReader
         self.fullscreen = FullscreenReader(self)
         from .notice import MenuCorner, Notice
@@ -352,6 +383,12 @@ class MainWindow(QMainWindow):
             self.menuBar().setCornerWidget(self.document_state, Qt.Corner.TopRightCorner)
         self.updates = None
         self.update_notifier = None
+        self.update_toast = None
+        self.update_snooze_timer = None
+        # Connections to the update service and the application, so a tab can
+        # stop following a service that other tabs keep using.
+        self.update_connections = []
+        self.app_state_connection = None
         self.update_offered = None
         self.update_checked = False
         self.update_when_ready = None     # the progress dialog of an update the user started
@@ -359,7 +396,7 @@ class MainWindow(QMainWindow):
         self.update_now = False
         self.closed_document = None
         self.refresh_actions()
-        if not smoke:
+        if not smoke and manager is None:
             geometry = self.settings.value('geometry')
             if geometry:
                 self.restoreGeometry(geometry)
@@ -460,6 +497,19 @@ class MainWindow(QMainWindow):
         self.pointer_actions.addAction(a('region_tool', '영역 복사', lambda: self.toggle_drawing_tool('region_tool'),
                                         None, 'capture', checkable=True))
         self.actions['region_tool'].setToolTip('드래그한 영역을 그림으로 복사합니다 · 표·그래프·글 포함')
+        if self.manager is not None:
+            # A tab: Ctrl+W closes the tab, and the tabs get their own keys.
+            self.actions['close'].setText('탭 닫기')
+            self.actions['close'].setShortcuts([QKeySequence('Ctrl+W'), QKeySequence('Ctrl+F4')])
+            a('new_tab', '새 탭', self.new_tab, 'Ctrl+T', 'plus')
+            a('next_tab', '다음 탭', lambda: self.cycle_tab(1))
+            self.actions['next_tab'].setShortcuts(QKeySequence.keyBindings(QKeySequence.StandardKey.NextChild)
+                                                  + [QKeySequence('Ctrl+PgDown')])
+            a('previous_tab', '이전 탭', lambda: self.cycle_tab(-1))
+            self.actions['previous_tab'].setShortcuts(QKeySequence.keyBindings(QKeySequence.StandardKey.PreviousChild)
+                                                      + [QKeySequence('Ctrl+PgUp')])
+            a('reopen_tab', '닫은 탭 다시 열기', self.reopen_tab, 'Ctrl+Shift+T')
+            a('close_window', '창 닫기', self.close_window, 'Ctrl+Shift+W')
 
     def create_menus(self):
         groups = [('파일', ['open','save','save_as','close',None,'compare','merge','combine','split','extract','compress','markdown','hwpx',None,'print','default']),
@@ -467,6 +517,8 @@ class MainWindow(QMainWindow):
                   ('페이지',['rotate','rotate_left','blank','replace','delete',None,'up','down','number']),
                   ('보기',['find','fullscreen',None,'select_tool','hand_tool','pen','eraser',None,'snap','settings']),
                   ('도움말',['help','licenses','sources',None,'intro','auto_update','background','about'])]
+        if self.manager is not None:
+            groups.insert(4, ('창', ['new_tab','next_tab','previous_tab',None,'reopen_tab',None,'close','close_window']))
         for title, keys in groups:
             menu = self.menuBar().addMenu(title)
             for key in keys:
@@ -486,9 +538,8 @@ class MainWindow(QMainWindow):
         self.toolbar.reflow(self.width())
 
     def build_home(self):
-        self.empty_workspace = QWidget()
-        self.empty_workspace.setObjectName('emptyWorkspace')
-        layout = QVBoxLayout(self.empty_workspace)
+        empty = QWidget()
+        layout = QVBoxLayout(empty)
         layout.setContentsMargins(32, 32, 32, 32)
         layout.setSpacing(12)
         layout.addStretch()
@@ -511,6 +562,11 @@ class MainWindow(QMainWindow):
         layout.addSpacing(6)
         layout.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
+        self.empty_workspace = RecentDocuments(self.settings, empty)
+        self.empty_workspace.openRequested.connect(self.open_recent_document)
+        if self.manager is not None:
+            self.empty_workspace.viewChanged.connect(self.manager.recentChanged)
+            self.manager.recentChanged.connect(self.empty_workspace.refresh)
         self.stack.addWidget(self.empty_workspace)
 
     def build_editor(self):
@@ -645,6 +701,9 @@ class MainWindow(QMainWindow):
             self.side_buttons[key] = b
         sl.addLayout(side_tools)
         self.view = PdfView()
+        # The paragraph editor returns to this window, even when it is a tab.
+        self.view.editor_home = self
+        self.thumbnails.follow_view(self.view)
         from .toolbox_widgets import FloatingToolbox
         self.toolbox = FloatingToolbox(self.view, self.actions, self.settings, self.show_pen_options)
         from .shape_widgets import ShapeProperties
@@ -867,12 +926,23 @@ class MainWindow(QMainWindow):
             self.stop_stamp()
         if self.stamp_dock:
             self.stamp_dock.set_editable(editable)
-        for key in ['save','save_as','close','split','extract','compress','markdown','hwpx','find','print','copy','next','previous','settings','fullscreen']:
-            self.actions[key].setEnabled(loaded)
+        # While another PDF opens, the document still shown is about to be
+        # replaced; nothing may change or save it in the meantime.
+        opening = self.loading is not None
+        for key in ['save','save_as','close','split','extract','compress','markdown','hwpx','find','print','copy','next','previous','fullscreen']:
+            self.actions[key].setEnabled(loaded and not opening)
+        # View settings also hold app-wide choices, such as how documents open.
+        self.actions['settings'].setEnabled(not opening)
+        if self.manager is not None:
+            # Closing a tab also cancels its load; an empty tab closes too.
+            self.actions['close'].setEnabled(True)
         for key in ['merge','number','number_remove','image','paste','text','text_add','select_image','rotate','rotate_left','delete','blank','replace','up','down']:
-            self.actions[key].setEnabled(editable)
-        self.actions['undo'].setEnabled(loaded and self.document.can_undo)
-        self.actions['redo'].setEnabled(loaded and self.document.can_redo)
+            self.actions[key].setEnabled(editable and not opening)
+        if opening:
+            for key in ['pen','eraser','object_tool','region_tool','copy_region']:
+                self.actions[key].setEnabled(False)
+        self.actions['undo'].setEnabled(loaded and not opening and self.document.can_undo)
+        self.actions['redo'].setEnabled(loaded and not opening and self.document.can_redo)
         if loaded:
             name = self.document_name()
             self.save_state.setText('저장 안 됨' if self.document.dirty else ('저장됨' if editable else '읽기 전용'))
@@ -888,6 +958,8 @@ class MainWindow(QMainWindow):
         else:
             self.save_state.setText('')
             self.setWindowTitle('XDF — 문서 작업, 가볍게')
+        if self.manager is not None:
+            self.manager.tab_changed(self)
 
     def maybe_save(self):
         if not self.resolve_placement():
@@ -920,27 +992,206 @@ class MainWindow(QMainWindow):
         return True
 
     def open_dialog(self):
+        if self.manager is not None:
+            # A tab opens every chosen PDF in its own tab (or window).
+            paths,_ = QFileDialog.getOpenFileNames(self,'PDF 열기',str(Path.home()),'PDF 문서 (*.pdf)')
+            return bool(self.manager.open_paths(paths, origin=self)) if paths else False
         path,_ = QFileDialog.getOpenFileName(self,'PDF 열기',str(Path.home()),'PDF 문서 (*.pdf)')
         return self.open_path(path) if path else False
 
+    def open_recent_document(self, path):
+        if self.manager is not None:
+            self.manager.open_paths([path], origin=self)
+        else:
+            self.open_path(path)
+
+    def refresh_recent_documents(self):
+        if self.manager is not None:
+            self.manager.recentChanged.emit()
+        else:
+            self.empty_workspace.refresh()
+
+    # Tabs (only when a WindowManager hosts this window).
+    def new_tab(self):
+        host = self.manager.host_of(self)
+        tab = self.manager.new_tab(host)
+        tab.setFocus(Qt.FocusReason.OtherFocusReason)
+        return tab
+
+    def cycle_tab(self, step):
+        host = self.manager.host_of(self)
+        if host is None or host.bar.count() < 2:
+            return
+        index = (host.bar.index_of(self) + step) % host.bar.count()
+        host.set_current(host.bar.tab(index))
+
+    def reopen_tab(self):
+        if not self.manager.reopen_closed():
+            self.notice.showMessage('다시 열 탭이 없습니다', 3000)
+
+    def close_window(self):
+        host = self.manager.host_of(self)
+        if host is not None:
+            host.close()
+
+    def set_tab_active(self, active):
+        """A tab moved to the back hides its floating stamp library, and gets it back on return."""
+        if active and self.view_unsettled:
+            QTimer.singleShot(0, self.settle_view)
+        dock = self.stamp_dock
+        if dock is None:
+            return
+        if not active and dock.isFloating() and dock.isVisible():
+            self.floating_stamps_hidden = True
+            dock.hide()
+        elif active and self.floating_stamps_hidden:
+            self.floating_stamps_hidden = False
+            dock.show()
+
+    def settle_view(self):
+        if not self.view_unsettled or not self.view.isVisible():
+            return
+        self.view_unsettled = False
+        if self.document.page_count:
+            self.view.apply_fit()
+            self.view.goto(self.current)
+
     def open_path(self,path):
+        """Open `path` in place of the current document and wait until it is shown.
+
+        The load runs as open_path_async does, the skeleton included; a local
+        event loop waits for it, so no modal dialog appears. Returns whether
+        the new document was adopted; on cancel or failure the previous
+        document stays exactly as it was.
+        """
+        if not self.open_path_async(path):
+            return False
+        loader = self.loading
+        if loader is not None:
+            from PySide6.QtCore import QEventLoop
+            loop = QEventLoop()
+            self.loading_loop = loop
+            try:
+                # The loader may already have settled (a cancel from a
+                # loadingStarted listener); then there is nothing to wait for.
+                if self.loading is loader:
+                    loop.exec()
+            finally:
+                self.loading_loop = None
+        result, self.loading_result = self.loading_result, None
+        return bool(result)
+
+    def open_path_async(self, path):
+        """Start opening `path`; the skeleton shows while the file is read.
+
+        Returns False, without starting, while a task or another load runs or
+        when the person keeps the current changes. The current document is
+        replaced only once the new one opened; loadingStarted announces the
+        LoadingSkeleton before any progress arrives.
+        """
         if self.worker or self.loading_dialog is not None or not self.maybe_save():
             return False
-        from .loading import load_pdf
-        candidate = None
-        password = None
+        from .loading import PdfLoader
+        loader = PdfLoader(path, self)
+        self.loading = loader
+        self.loading_path = str(path)
+        self.loading_result = None
+        self.loading_return = self.stack.currentIndex()
+        page = self.loading_page
+        page.reset(Path(path).name)
+        self.loading_dialog = page
+        loader.progress.connect(page.update_progress)
+        loader.passwordNeeded.connect(lambda incorrect, loader=loader: self.ask_open_password(incorrect, loader))
+        loader.finished.connect(lambda document, loader=loader: self.loading_finished(loader, document))
+        loader.failed.connect(lambda error, loader=loader: self.loading_failed(loader, error))
+        if self.document.page_count:
+            # A quick open replaces the document without flashing placeholders.
+            self.loading_reveal.start(150)
+        else:
+            self.show_loading_page()
+        self.refresh_actions()
+        self.loadingStarted.emit(page)
+        if self.loading is loader:
+            loader.start()
+        return True
+
+    def show_loading_page(self):
+        if self.loading is None:
+            return
+        self.fullscreen.exit()
+        self.stack.setCurrentWidget(self.loading_page)
+        self.loading_page.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def cancel_loading(self):
+        """Stop opening; the document that was open before stays untouched."""
+        if self.loading is not None:
+            self.loading.cancel()
+
+    def ask_open_password(self, incorrect, loader=None):
+        loader = loader or self.loading
+        if loader is None or loader is not self.loading:
+            return
+        # The static dialog keeps the existing prompt; it is the same one
+        # every PDF password question in XDF uses.
+        password, ok = QInputDialog.getText(self, '암호로 보호된 PDF', '문서 열람 암호', QLineEdit.EchoMode.Password)
+        if loader is not self.loading:
+            return
+        if ok:
+            loader.retry(password)
+        else:
+            loader.cancel()
+
+    def end_loading(self, loader):
+        """Forget `loader`; returns False when it is not the current load."""
+        if loader is not self.loading:
+            return False
+        self.loading_reveal.stop()
+        self.loading = None
+        self.loading_dialog = None
+        self.loading_path = None
+        loader.deleteLater()
+        return True
+
+    def leave_loading_page(self):
+        if self.stack.currentWidget() is self.loading_page:
+            self.stack.setCurrentIndex(self.loading_return if self.loading_return in (0, 1) else 0)
+
+    def wake_open_path(self):
+        if self.loading_loop is not None:
+            self.loading_loop.quit()
+
+    def loading_finished(self, loader, document):
+        path = self.loading_path
+        if not self.end_loading(loader):
+            if document is not None:
+                document.close()
+            return
+        if document is None:
+            self.loading_result = False
+            self.leave_loading_page()
+            self.refresh_actions()
+            self.notice.showMessage('문서 열기를 취소했습니다', 5000)
+        else:
+            self.loading_result = self.adopt_document(document, path)
+            if not self.loading_result:
+                self.leave_loading_page()
+        self.wake_open_path()
+        self.loadingEnded.emit(bool(self.loading_result))
+
+    def loading_failed(self, loader, error):
+        if not self.end_loading(loader):
+            return
+        self.loading_result = False
+        self.leave_loading_page()
+        self.refresh_actions()
+        self.wake_open_path()
+        self.error(error)
+        # After the message: a tab opened only for this file may now go away.
+        self.loadingEnded.emit(False)
+
+    def adopt_document(self, candidate, path):
+        """Show `candidate`, a freshly opened PdfDocument, in place of the current one."""
         try:
-            while True:
-                try:
-                    candidate = load_pdf(path, password, self)
-                    if candidate is None:
-                        self.notice.showMessage('문서 열기를 취소했습니다', 5000)
-                        return False
-                    break
-                except PasswordRequired:
-                    password,ok = QInputDialog.getText(self,'암호로 보호된 PDF','문서 열람 암호',QLineEdit.EchoMode.Password)
-                    if not ok:
-                        return False
             self.search_timer.stop()
             self.stop_stamp()
             self.document.close()
@@ -956,10 +1207,11 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentIndex(1)
             self.view.apply_fit()
             self.view.setFocus(Qt.FocusReason.OtherFocusReason)
+            # A tab that opened behind another one fits its pages when first shown.
+            self.view_unsettled = self.manager is not None and not self.view.isVisible()
             if not self.smoke:
-                recent = self.settings.value('recent',[],type=list)
-                absolute = str(Path(path).resolve())
-                self.settings.setValue('recent',([absolute]+[p for p in recent if p!=absolute])[:8])
+                remember_recent(self.settings, candidate.path or path)
+                self.refresh_recent_documents()
             self.notice.showMessage('문서를 열었습니다 · Ctrl+S 저장 · Ctrl+Shift+S 다른 이름 저장',6000)
             QTimer.singleShot(300, self.offer_update)
             return True
@@ -990,7 +1242,7 @@ class MainWindow(QMainWindow):
             self.start_search()
 
     def edit(self,callback):
-        if self.worker or not self.document.page_count or not self.resolve_placement():
+        if self.worker or self.loading is not None or not self.document.page_count or not self.resolve_placement():
             return False
         try:
             callback()
@@ -1047,6 +1299,9 @@ class MainWindow(QMainWindow):
             return False
 
     def close_document(self):
+        if self.manager is not None:
+            # '탭 닫기': the manager applies the tab rules and the save prompt.
+            return self.manager.close_tab(self)
         if self.worker or not self.maybe_save():
             return
         self.show_empty_workspace()
@@ -1266,7 +1521,7 @@ class MainWindow(QMainWindow):
     def add_pdf(self, checked=False, paths=None, insert_index=None):
         """Add PDF or image pages at one slot; order multiple files before inserting."""
         from .dialogs import MergeDialog, PAGE_FILE_FILTER, _open_pdf
-        if not self.document.page_count or not self.resolve_placement():
+        if self.loading is not None or not self.document.page_count or not self.resolve_placement():
             return
         if paths is None:
             paths, _ = QFileDialog.getOpenFileNames(self, '파일을 페이지로 추가', '', PAGE_FILE_FILTER)
@@ -1432,7 +1687,8 @@ class MainWindow(QMainWindow):
             self.worker.setArguments(([] if getattr(sys,'frozen',False) else [str(resource_path('main.py'))])+['--worker',str(request)])
             self.progress = QProgressDialog(title,'취소',0,0,getattr(self,'export_parent',self))
             self.progress.setWindowTitle('XDF')
-            self.progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+            # Blocks only the window that runs the task, so other XDF windows stay usable.
+            self.progress.setWindowModality(Qt.WindowModality.WindowModal)
             self.progress.setMinimumDuration(0)
             self.progress.canceled.connect(self.cancel_worker)
             self.worker.finished.connect(self.worker_finished)
@@ -1515,7 +1771,10 @@ class MainWindow(QMainWindow):
             self.notice.showMessage(f'페이지 추출 완료 · {task["output"]}', 12000)
         else:
             self.notice.showMessage(f'병합 완료 · {task["output"]}',12000)
-            self.open_path(task['output'])
+            if self.manager is not None:
+                self.manager.open_paths([task['output']], origin=self)
+            else:
+                self.open_path(task['output'])
 
     def compare_versions(self):
         from .compare_widgets import CompareDialog
@@ -2358,10 +2617,13 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if (event.type() == QEvent.Type.WindowStateChange and hasattr(self, 'fullscreen')
-                and self.fullscreen.active and not self.isFullScreen()):
+                and self.fullscreen.active and not self.window().isFullScreen()):
             QTimer.singleShot(0, self.fullscreen.exit)
 
     def escape(self):
+        if self.loading is not None and self.stack.currentWidget() is self.loading_page:
+            self.cancel_loading()
+            return
         if self.view.shape_draft is not None:
             self.view.cancel_shape()
         elif self.shape_properties.isVisible():
@@ -2397,8 +2659,8 @@ class MainWindow(QMainWindow):
         elif self.actions['text_add'].isChecked():
             self.actions['text_add'].setChecked(False)
             self.toggle_text(False, add=True)
-        elif self.isFullScreen():
-            self.showNormal()
+        elif self.window().isFullScreen():
+            self.window().showNormal()
         else:
             self.close_search()
             self.clear_content_selection()
@@ -2596,7 +2858,7 @@ class MainWindow(QMainWindow):
         if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
             pages = list(reversed(pages))
         progress = QProgressDialog('인쇄 데이터를 준비하고 있습니다','취소',0,len(pages),self)
-        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         painter = QPainter()
         try:
@@ -2630,21 +2892,56 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle('보기 설정')
         layout = QVBoxLayout(dialog)
+        loaded = bool(self.document.page_count)
         start_right = QCheckBox('두 쪽 보기의 첫 페이지를 오른쪽에 놓기')
         start_right.setChecked(self.view.start_right)
-        start_right.setEnabled(self.view.is_spread)
+        start_right.setEnabled(loaded and self.view.is_spread)
         layout.addWidget(start_right)
+        modes = single = None
+        if self.manager is not None:
+            from PySide6.QtWidgets import QGroupBox, QRadioButton
+            group = QGroupBox('문서 열기 방식')
+            group_layout = QVBoxLayout(group)
+            modes = {'tabs': QRadioButton('탭으로 열기 (기본)'), 'windows': QRadioButton('문서마다 새 창으로 열기')}
+            for mode, radio in modes.items():
+                radio.setChecked(self.manager.mode() == mode)
+                group_layout.addWidget(radio)
+            hint = QLabel('다음에 여는 문서부터 적용됩니다 · 탭은 끌어서 순서를 바꿀 수 있습니다')
+            hint.setObjectName('muted')
+            hint.setWordWrap(True)
+            group_layout.addWidget(hint)
+            from . import single_instance
+            if single_instance.supported():
+                single = QCheckBox('탐색기에서 연 PDF를 실행 중인 XDF로 보내기')
+                single.setToolTip('끄면 탐색기에서 PDF를 열 때마다 XDF가 따로 실행됩니다')
+                single.setChecked(single_instance.enabled(self.settings))
+                group_layout.addWidget(single)
+            layout.addWidget(group)
         clear = QPushButton('최근 문서 기록 지우기')
-        clear.clicked.connect(lambda: (self.settings.remove('recent'),clear.setText('기록을 지웠습니다')))
+
+        def clear_history():
+            self.settings.remove(HISTORY_KEY)
+            self.refresh_recent_documents()
+            clear.setText('기록을 지웠습니다')
+
+        clear.clicked.connect(clear_history)
         layout.addWidget(clear)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if dialog.exec():
-            self.view.start_right = start_right.isChecked()
-            self.settings.setValue('spread_start_right', self.view.start_right)
-            self.view.set_mode(self.view.mode)
+            if modes is not None:
+                self.manager.set_mode('windows' if modes['windows'].isChecked() else 'tabs')
+            if single is not None:
+                from .single_instance import SETTING
+                self.settings.setValue(SETTING, single.isChecked())
+                self.settings.sync()
+            if loaded and self.view.is_spread:
+                self.view.start_right = start_right.isChecked()
+                self.settings.setValue('spread_start_right', self.view.start_right)
+            if loaded:
+                self.view.set_mode(self.view.mode)
             self.sync_view_buttons()
 
     def default_app(self):
@@ -2660,10 +2957,13 @@ class MainWindow(QMainWindow):
         path = folder/'XDF 시작 안내.pdf'
         if not path.exists():
             sample_pdf(path)
-        self.open_path(str(path))
+        if self.manager is not None:
+            self.manager.open_paths([str(path)], origin=self)
+        else:
+            self.open_path(str(path))
 
     def show_first_run_intro(self):
-        if self.settings.value('intro_seen', False, type=bool) or not self.isVisible():
+        if self.settings.value('intro_seen', False, type=bool) or not self.window().isVisible():
             return
         if QApplication.activeModalWidget() is not None:
             self.intro_timer.start(500)
@@ -2716,34 +3016,88 @@ class MainWindow(QMainWindow):
     def about(self):
         QMessageBox.information(self,'XDF 정보',f'XDF {__version__}\n문서 작업, 가볍게.\n\n컴퓨터 안에서 동작하는 PDF 편집기입니다.\n표준 PDF 열기 · 편집 · 병합 · 분할 · 인쇄\n\nXDF: GNU AGPL v3 이상 · 보증 없이 제공\nPDF 처리: PyMuPDF / MuPDF (AGPL)\n화면 구성: Qt / PySide6 (LGPL 및 구성 요소별 조건)\n\n도움말에서 사용안내·라이선스 원문·소스코드를 확인하세요.')
 
-    def start_updates(self, service=None):
-        from .update_widgets import UpdateNotifier
-        if service is None:
+    def start_updates(self, service=None, ui=True, start=None):
+        """Follow an update service and show its state on this window's button.
+
+        ui=False leaves the notification, the toast and the update prompts to
+        another tab that follows the same service. A standalone window starts
+        the service it follows; a hosted tab follows the service its manager
+        has already started, unless start says otherwise.
+        """
+        created = service is None
+        if created:
             from .updates import UpdateService
             folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'updates'
             service = UpdateService(self.settings, folder, parent=self)
+        if start is None:
+            start = created or getattr(self, 'manager', None) is None
+        self.release_updates()
         self.updates = service
-        service.changed.connect(self.show_update_state)
-        service.changed.connect(self.follow_update_download)
-        service.notify.connect(self.announce_update)
+        self.update_connections = [service.changed.connect(self.show_update_state),
+                                   service.changed.connect(self.follow_update_download)]
+        if ui:
+            self.start_update_ui()
+        if start:
+            service.start()
+            from . import agent
+            agent.ensure(self.settings)
+        else:
+            # Joining a running service: show what it already knows.
+            self.show_update_state()
+
+    def start_update_ui(self):
+        """The notification, toast and prompts for updates; one window per process shows them."""
+        service = self.updates
+        if service is None or self.update_notifier is not None:
+            return
+        from .update_widgets import UpdateNotifier
+        from .update_toast import UpdateToast
+        self.update_connections.append(service.notify.connect(self.announce_update))
         # Asked after the service has started the download it found.
-        service.found.connect(lambda: QTimer.singleShot(0, self.offer_new_version))
+        self.update_connections.append(service.found.connect(self.new_version_found))
         # Returning to XDF, also after the PC wakes, checks when the last check is old.
-        QApplication.instance().applicationStateChanged.connect(self.application_state_changed)
+        self.app_state_connection = QApplication.instance().applicationStateChanged.connect(
+            self.application_state_changed)
         self.update_notifier = UpdateNotifier(self.windowIcon(), self)
         self.update_notifier.clicked.connect(self.update_clicked)
-        from .update_toast import UpdateToast
         self.update_toast = UpdateToast(self)
         self.update_toast.updateRequested.connect(self.toast_update)
         self.update_toast.laterRequested.connect(self.snooze_update)
         self.update_snooze_timer = QTimer(self)
         self.update_snooze_timer.setSingleShot(True)
         self.update_snooze_timer.timeout.connect(self.refresh_update_toast)
-        service.start()
         # An update downloaded in an earlier session is offered once XDF is on screen.
         QTimer.singleShot(1500, self.offer_update)
-        from . import agent
-        agent.ensure(self.settings)
+
+    def new_version_found(self):
+        QTimer.singleShot(0, self.offer_new_version)
+
+    def release_updates(self):
+        """Stop following the update service, which keeps running for other tabs."""
+        for connection in self.update_connections:
+            QObject.disconnect(connection)
+        self.update_connections = []
+        self.release_application_state()
+        if self.update_snooze_timer is not None:
+            self.update_snooze_timer.stop()
+            self.update_snooze_timer.deleteLater()
+            self.update_snooze_timer = None
+        if self.update_toast is not None:
+            self.update_toast.dismiss()
+            self.update_toast.deleteLater()
+            self.update_toast = None
+        if self.update_notifier is not None:
+            self.update_notifier.hide()
+            self.update_notifier.deleteLater()
+            self.update_notifier = None
+        self.stop_following_update()
+        self.update_button.hide()
+        self.updates = None
+
+    def release_application_state(self):
+        connection, self.app_state_connection = self.app_state_connection, None
+        if connection is not None:
+            QObject.disconnect(connection)
 
     def application_state_changed(self, state):
         if state == Qt.ApplicationState.ApplicationActive and self.updates is not None:
@@ -2768,11 +3122,15 @@ class MainWindow(QMainWindow):
 
     def show_update_state(self):
         service = self.updates
+        if service is None:
+            self.update_button.hide()
+            return
         package = service.package
         self.refresh_update_toast()
         if service.state == 'idle' or package is None:
             self.update_button.hide()
-            self.update_notifier.hide()
+            if self.update_notifier is not None:
+                self.update_notifier.hide()
             return
         mac = service.platform == 'darwin'
         texts = {
@@ -2800,7 +3158,7 @@ class MainWindow(QMainWindow):
         remaining = snooze_remaining(self.settings)
         if remaining <= 0:
             return False
-        if not self.update_snooze_timer.isActive():
+        if self.update_snooze_timer is not None and not self.update_snooze_timer.isActive():
             self.update_snooze_timer.start(min(int(remaining * 1000) + 1000, 2**31 - 1))
         return True
 
@@ -2815,7 +3173,7 @@ class MainWindow(QMainWindow):
         if (content is None or self.installing_update or self.update_when_ready is not None
                 or not service.owner or self.update_snoozed() or self.background_update_notified()):
             toast.dismiss()
-        elif self.isVisible():
+        elif self.window().isVisible():
             toast.present(*content)
 
     def toast_update(self):
@@ -2854,8 +3212,8 @@ class MainWindow(QMainWindow):
         """Windows stacks these with other apps' notifications at the bottom right."""
         service = self.updates
         package = service.package
-        if (package is None or self.installing_update or self.update_when_ready is not None
-                or self.update_snoozed() or self.background_update_notified()):
+        if (package is None or self.update_notifier is None or self.installing_update
+                or self.update_when_ready is not None or self.update_snoozed() or self.background_update_notified()):
             return
         if service.state == 'ready' and service.platform == 'darwin':
             self.update_notifier.show('XDF 새 버전 받기 완료',
@@ -2886,7 +3244,7 @@ class MainWindow(QMainWindow):
         if (service is None or service.state != 'ready' or service.package is None or self.installing_update
                 or (self.update_snoozed() and not self.update_now)
                 or (self.background_update_notified() and not self.update_now)
-                or self.update_offered == service.package.version or not self.isVisible()
+                or self.update_offered == service.package.version or not self.window().isVisible()
                 or self.worker is not None or self.loading_dialog is not None
                 or QApplication.activeModalWidget() is not None):
             return
@@ -2907,7 +3265,7 @@ class MainWindow(QMainWindow):
         first, self.update_checked = not self.update_checked, True
         if (not first or service.state not in ('available', 'downloading', 'ready') or self.installing_update
                 or self.update_snoozed() or self.background_update_notified()
-                or self.update_offered == service.package.version or not self.isVisible()
+                or self.update_offered == service.package.version or not self.window().isVisible()
                 or self.worker is not None or self.loading_dialog is not None
                 or QApplication.activeModalWidget() is not None):
             return
@@ -2967,7 +3325,8 @@ class MainWindow(QMainWindow):
         box.setText(f'XDF 새 버전({version})이 나왔습니다.' if found else f'새 버전({version})을 설치할 준비가 되었습니다.')
         if mac:
             detail = '지금 업데이트하면 설치 화면을 열고 XDF를 닫습니다. XDF를 응용 프로그램 폴더로 끌어 놓아 바꾸세요.'
-        elif self.document.page_count:
+        elif self.document.page_count or (self.manager is not None and any(
+                tab.document.page_count for tab in self.manager.all_tabs())):
             detail = ('지금 업데이트하면 XDF를 잠시 닫았다가 보던 문서를 다시 엽니다.\n'
                       '저장하지 않은 변경이 있으면 먼저 저장 여부를 묻습니다.')
         else:
@@ -2986,10 +3345,12 @@ class MainWindow(QMainWindow):
         service = self.updates
         if service is None or service.package is None or self.installing_update:
             return
-        if self.isMinimized():
-            self.showNormal()
-        self.raise_()
-        self.activateWindow()
+        # A tab brings forward the window that holds it.
+        top = self.window()
+        if top.isMinimized():
+            top.showNormal()
+        top.raise_()
+        top.activateWindow()
         if service.state == 'available':
             # A finished download shows '업데이트 설치'; installing waits for that click.
             service.requested = True
@@ -3002,7 +3363,11 @@ class MainWindow(QMainWindow):
 
     def install_update(self):
         service = self.updates
-        if self.worker is not None or self.loading_dialog is not None:
+        busy = self.worker is not None or self.loading_dialog is not None
+        if self.manager is not None:
+            # Every tab closes for the update; one that works or opens a file waits for it.
+            busy = busy or self.manager.any_busy()
+        if busy:
             QMessageBox.information(self, 'XDF 업데이트', '진행 중인 작업을 마치거나 취소한 뒤 다시 눌러 주세요.')
             return
         # Checks and downloads wait, so the package verified here is the one that runs,
@@ -3010,6 +3375,8 @@ class MainWindow(QMainWindow):
         package = service.package
         service.pause()
         self.installing_update = True
+        if self.manager is not None:
+            self.manager.installer = self
         self.show_update_state()
         self.notice.showMessage('받은 업데이트 파일을 확인하는 중입니다…')
         service.verify_staged(package, lambda valid: self.verified_update(package, valid))
@@ -3025,7 +3392,15 @@ class MainWindow(QMainWindow):
             # Finder replaces XDF in Applications only after XDF has quit.
             self.stop_update_install()
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(service.staged(package))))
-            self.close()
+            if self.manager is not None:
+                self.manager.close_all()
+            else:
+                self.close()
+            return
+        if self.manager is not None and not self.manager.close_all(keep=self):
+            # The other tabs and windows of this XDF ask about their changes
+            # first; one 취소 keeps everything open and the update waits.
+            self.stop_update_install()
             return
         from .updates import close_windows, other_windows
         try:
@@ -3053,11 +3428,15 @@ class MainWindow(QMainWindow):
         else:
             self.notice.clearMessage()
             self.stop_update_install()
+            if self.manager is not None:
+                self.manager.reopen_session(self)
             QMessageBox.information(self, 'XDF 업데이트', '다른 XDF 창이 아직 열려 있어 업데이트를 멈췄습니다.\n'
                                     '그 창의 작업을 마치고 닫은 뒤 다시 눌러 주세요.')
 
     def stop_update_install(self):
         self.installing_update = False
+        if self.manager is not None and self.manager.installer is self:
+            self.manager.installer = None
         self.updates.resume()
         self.show_update_state()
 
@@ -3066,13 +3445,26 @@ class MainWindow(QMainWindow):
         service = self.updates
         app = QApplication.instance()
         app.setQuitOnLastWindowClosed(False)
-        if not self.close():
+        # A tab closes the window that holds it; the tab stays for a reopen.
+        target = self.window() if self.manager is not None else self
+        closing = target.tabs() if self.manager is not None and hasattr(target, 'tabs') else [self]
+        if not target.close():
             app.setQuitOnLastWindowClosed(True)
             self.stop_update_install()
+            if self.manager is not None:
+                self.manager.note_closed([tab for tab in closing if tab is not self])
+                self.manager.reopen_session(self)
             return
         document = self.closed_document
         if document and not Path(document).is_file():
             document = None
+        if self.manager is not None:
+            # Every closed document reopens after the update, the active tab's
+            # first; the installer itself reopens that one (/ADFOPEN).
+            self.manager.note_closed(closing)
+            paths = self.manager.session_paths()
+            document = paths[0] if paths else None
+            self.manager.write_session(package.version, paths)
         log = service.installer_log(package)
         service.mark_attempt(package)
         # The background agent runs from the same files; the next XDF window starts it again.
@@ -3113,19 +3505,87 @@ class MainWindow(QMainWindow):
         QApplication.instance().setQuitOnLastWindowClosed(True)
         self.show_empty_workspace()
         self.stop_update_install()
-        self.show()
+        if self.manager is not None:
+            self.manager.reopen_host(self)
+            # XDF is still running: the session file is not for a next start.
+            self.manager.discard_session()
+        else:
+            self.show()
         if document:
             self.open_path(document)
+        if self.manager is not None:
+            # Then every other document the update closed, as before.
+            self.manager.reopen_session(self)
+
+    def tab_drag_host(self, event):
+        """The window that takes a tab dragged over this tab, or None when it is no tab drag."""
+        from .tabs import TAB_MIME, DocumentHost
+        if self.manager is None or not event.mimeData().hasFormat(TAB_MIME):
+            return None
+        host = self.window()
+        return host if isinstance(host, DocumentHost) else None
 
     def dragEnterEvent(self,event):
+        from .tabs import TAB_MIME
+        if event.mimeData().hasFormat(TAB_MIME):
+            # A dragged tab belongs to the window, not to this document.
+            host = self.tab_drag_host(event)
+            if host is not None:
+                host.dragEnterEvent(event)
+            else:
+                event.ignore()
+            return
         if event.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith('.pdf') for u in event.mimeData().urls()):
             event.acceptProposedAction()
 
+    def dragMoveEvent(self,event):
+        from .tabs import TAB_MIME
+        if event.mimeData().hasFormat(TAB_MIME):
+            host = self.tab_drag_host(event)
+            if host is not None:
+                host.dragMoveEvent(event)
+            else:
+                event.ignore()
+            return
+        super().dragMoveEvent(event)
+
     def dropEvent(self,event):
+        from .tabs import TAB_MIME
+        if event.mimeData().hasFormat(TAB_MIME):
+            host = self.tab_drag_host(event)
+            if host is not None:
+                host.dropEvent(event)
+            else:
+                event.ignore()
+            return
         self.drop_files([u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().lower().endswith('.pdf')])
         event.acceptProposedAction()
 
+    def prepare_for_move(self):
+        """Settle what a tab leaves half done before it changes windows; False when the person cancels.
+
+        An image being placed or a paragraph being edited is applied or
+        dropped (asking first, as closing does); a pen stroke, an ink
+        selection and a stamp in hand end; popups that belong to the old
+        window close, and so does the notice.
+        """
+        if not self.resolve_placement():
+            return False
+        self.view.pen.cancel()
+        self.view.clear_ink_selection()
+        self.stop_stamp()
+        if hasattr(self, 'pen_menu'):
+            self.pen_menu.hide()
+        self.shape_properties.hide()
+        self.notice.clearMessage()
+        return True
+
     def drop_files(self,paths):
+        if self.manager is not None:
+            return self.drop_hosted_files(paths)
+        if self.loading is not None:
+            self.notice.showMessage('문서를 여는 중입니다 · 열기가 끝난 뒤 다시 놓아 주세요', 4000)
+            return
         if self.document.page_count:
             self.add_pdf(paths=paths)
         elif len(paths)>1:
@@ -3133,22 +3593,51 @@ class MainWindow(QMainWindow):
         elif paths:
             self.open_path(paths[0])
 
-    def closeEvent(self,event):
-        if self.loading_dialog is not None:
-            self.loading_dialog.reject()
-            event.ignore()
+    def drop_hosted_files(self, paths):
+        """A tab: PDFs dropped on an open document open as tabs, or become pages when asked."""
+        paths = [str(path) for path in paths if path]
+        if not paths:
             return
+        if not self.document.page_count:
+            self.manager.open_paths(paths, origin=self)
+            return
+        from PySide6.QtGui import QCursor
+        menu = QMenu(self)
+        new = menu.addAction('새 창으로 열기' if self.manager.mode() == 'windows' else '새 탭으로 열기')
+        pages = menu.addAction('현재 문서에 페이지로 추가')
+        pages.setEnabled(self.actions['merge'].isEnabled())
+        menu.setDefaultAction(new)
+        chosen = menu.exec(QCursor.pos())
+        menu.deleteLater()
+        if chosen is new:
+            self.manager.open_paths(paths, origin=self)
+        elif chosen is pages:
+            self.add_pdf(paths=paths)
+
+    def closeEvent(self,event):
+        if self.loading is not None:
+            # Closing wins over opening: drop the read and close as usual.
+            self.cancel_loading()
         if self.worker:
             self.notice.showMessage('진행 중인 작업을 완료하거나 취소한 뒤 닫아주세요',5000)
             event.ignore()
             return
-        if not self.maybe_save():
+        if self.close_without_saving:
+            # The window already asked once for all its tabs: discard.
+            self.cancel_image()
+            self.clear_text_selection()
+        elif not self.maybe_save():
             event.ignore()
             return
         self.closed_document = self.document.path
         self.fullscreen.exit()
         self.stop_stamp()
-        if not self.smoke:
+        if self.manager is not None:
+            # A tab: its window keeps the geometry, and the update service
+            # stays with the other tabs (or with this one while it installs).
+            if not self.installing_update:
+                self.manager.release_updates(self)
+        elif not self.smoke:
             self.settings.setValue('geometry',self.saveGeometry())
         self.intro_timer.stop()
         if self.intro_dialog is not None:
@@ -3175,6 +3664,8 @@ class MainWindow(QMainWindow):
             self.updates.shutdown()
         if self.update_notifier is not None:
             self.update_notifier.hide()
+        # The application outlives this window; stop hearing its state changes.
+        self.release_application_state()
         event.accept()
 
 
@@ -3334,18 +3825,33 @@ def execute_worker(path):
 
 class ADFApplication(QApplication):
     """Handle Finder's file-open events as well as command-line PDF paths."""
-    window = None
+    manager = None
     pending_files = None
+    instance_server = None
+    _window = None
 
     def __init__(self,arguments):
         super().__init__(arguments)
         pinch.install(self)
 
+    @property
+    def window(self):
+        """The document window in front: the active tab when a WindowManager runs."""
+        if self.manager is not None:
+            return self.manager.active_tab()
+        return self._window
+
+    @window.setter
+    def window(self, window):
+        self._window = window
+
     def event(self,event):
         if event.type()==QEvent.Type.FileOpen:
             path = event.file()
             if path:
-                if self.window:
+                if self.manager is not None:
+                    QTimer.singleShot(0,lambda p=path:self.manager.open_paths([p]))
+                elif self.window:
                     QTimer.singleShot(0,lambda p=path:self.window.open_path(p))
                 else:
                     if self.pending_files is None:
@@ -3416,11 +3922,34 @@ def main():
         if args.tool_smoke_test:
             QTimer.singleShot(100,lambda:controller.smoke_report(args.tool_smoke_test))
         return app.exec()
-    window = MainWindow(smoke=bool(args.smoke_test))
-    # The background agent's notice asked to install; the window does it once the update is ready.
-    window.update_now = args.update_now
-    app.window = window
-    window.show()
+    if args.smoke_test:
+        # The release smoke run drives one standalone document window.
+        window = MainWindow(smoke=True)
+        window.update_now = args.update_now
+        app.window = window
+        window.show()
+    else:
+        from .window_manager import WindowManager
+        manager = WindowManager()
+        app.manager = manager
+        from . import single_instance
+        if single_instance.is_primary():
+            # Later XDF starts (Explorer opening PDFs) hand their files here;
+            # they wait while this window is created.
+            app.instance_server = single_instance.serve(manager)
+            if app.instance_server is None:
+                # Nobody can reach this XDF: let the next start serve instead of waiting.
+                single_instance.release_primary()
+            else:
+                app.aboutToQuit.connect(single_instance.release_primary)
+        # The background agent's notice asked to install; the tab that owns
+        # the update prompts does it once the update is ready.
+        manager.update_now = args.update_now
+        if updates_supported():
+            manager.ensure_updates()
+        host = manager.new_host(restore_geometry=True)
+        window = manager.new_tab(host)
+        host.show()
     if args.help_section:
         window.intro_timer.stop()
         QTimer.singleShot(0, lambda: window.show_help(args.help_section))
@@ -3433,7 +3962,7 @@ def main():
         folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         folder.mkdir(parents=True,exist_ok=True)
         (folder/'error.log').write_text(''.join(traceback.format_exception(kind,error,tb)),encoding='utf-8')
-        window.error(error)
+        (app.window or window).error(error)
     sys.excepthook = exception_handler
     if args.smoke_test:
         def smoke():
@@ -3563,8 +4092,13 @@ def main():
                 output.write_text(json.dumps({'ok':False,'error':str(e),'traceback':traceback.format_exc()}),encoding='utf-8')
                 app.exit(1)
         QTimer.singleShot(200,smoke)
-    elif args.files:
-        QTimer.singleShot(0,lambda: window.drop_files(args.files))
-    elif app.pending_files:
-        QTimer.singleShot(0,lambda: window.drop_files(app.pending_files))
+    else:
+        def open_start_files():
+            # Several files open as tabs (or windows), no longer as one merge.
+            files = args.files or app.pending_files or []
+            if files:
+                manager.open_paths(files, origin=window)
+            # After an update, the other documents of that session follow.
+            manager.consume_session(files[0] if files else None, origin=window)
+        QTimer.singleShot(0, open_start_files)
     return app.exec()

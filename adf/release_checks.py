@@ -348,11 +348,22 @@ def check_ocr_and_loading(window, folder, output):
     timer = QTimer(window)
     timer.setInterval(20)
 
+    def loading_progress(page, data):
+        loading_stages.add(str(data.get('stage', '')))
+        page.grab().save(str(output.with_name(output.stem+'-loading.png')))
+
+    watched = []    # (skeleton, handler) pairs, disconnected when the check ends
+
+    def loading_started(page):
+        # A local load takes milliseconds; polling could miss it, the signal cannot.
+        if all(seen is not page for seen, _ in watched):
+            handler = lambda data: loading_progress(page, data)
+            page.progressed.connect(handler)
+            watched.append((page, handler))
+
+    window.loadingStarted.connect(loading_started)
+
     def capture():
-        loading = window.loading_dialog
-        if loading is not None and loading.isVisible():
-            loading_stages.add(loading.stage.text())
-            loading.grab().save(str(output.with_name(output.stem+'-loading.png')))
         ocr = window.markdown_progress
         if ocr is not None and ocr.isVisible():
             stage = ocr.stage.text()
@@ -418,6 +429,9 @@ def check_ocr_and_loading(window, folder, output):
             markdown_embedded_images=True, markdown_relative_images=True, markdown_dated_names=True)
     finally:
         timer.stop()
+        window.loadingStarted.disconnect(loading_started)
+        for page, handler in watched:
+            page.progressed.disconnect(handler)
         timer.deleteLater()
 
 

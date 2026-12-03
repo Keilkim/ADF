@@ -1,13 +1,202 @@
-"""Prepare PDF metadata in a cancelable process without blocking the viewer."""
+"""Open PDFs without blocking the viewer.
+
+PdfLoader is the in-process path: a QThread only reads the file's bytes, and
+MuPDF opens them on the GUI thread (MuPDF is not thread-safe). prepare_pdf,
+loading_worker and load_pdf are the older cancelable worker-process path.
+"""
+import atexit
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 
 import pymupdf
+from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from .document import PdfDocument, PasswordRequired, _open_pdf
 from .task_progress import ProgressWriter, write_result
+
+READ_CHUNK = 4*1024*1024
+# Test hook: seconds the read thread sleeps after each chunk.
+READ_CHUNK_DELAY = 0.0
+CHANGED_WHILE_READING = '파일을 읽는 동안 PDF가 변경되었습니다. 다시 열어 주세요.'
+
+
+class LoadCanceled(Exception):
+    """The person canceled opening the PDF."""
+
+
+def read_pdf_bytes(path, progress=None, canceled=None):
+    """Read a whole file into one preallocated buffer, in 4 MB slices.
+
+    `progress(dict)` receives measured byte counts; `canceled()` is checked
+    before every slice and raises LoadCanceled. A size or modification time
+    that changes during the read raises OSError, as the worker path does.
+    """
+    source = Path(path)
+    with source.open('rb') as stream:
+        before = os.fstat(stream.fileno())
+        total = before.st_size
+        data = bytearray(total)
+        done = 0
+        detail = f'{source.name} · 바이트'
+        if progress:
+            progress(dict(stage='파일 읽기', completed=0, total=total, detail=detail))
+        with memoryview(data) as view:
+            while done < total:
+                if canceled is not None and canceled():
+                    raise LoadCanceled()
+                count = stream.readinto(view[done:done+READ_CHUNK])
+                if not count:
+                    break
+                done += count
+                if progress:
+                    progress(dict(stage='파일 읽기', completed=done, total=total, detail=detail))
+                if READ_CHUNK_DELAY:
+                    time.sleep(READ_CHUNK_DELAY)
+        grew = bool(stream.read(1))
+        after = os.fstat(stream.fileno())
+        if done != total or grew or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise OSError(CHANGED_WHILE_READING)
+    return data
+
+
+class _ReadThread(QThread):
+    """Python file I/O only; no MuPDF call ever runs here."""
+    progressed = Signal(dict)
+    done = Signal(object)
+    error = Signal(object)
+
+    def __init__(self, path, canceled):
+        super().__init__()
+        self.path = path
+        self.canceled = canceled
+
+    def run(self):
+        try:
+            data = read_pdf_bytes(self.path, self.progressed.emit, self.canceled.is_set)
+        except BaseException as error:
+            self.error.emit(error)
+        else:
+            self.done.emit(data)
+
+
+# Read threads stay referenced until they have ended, even when their loader
+# is canceled and deleted first; a QThread must never be destroyed mid-run.
+# Finished ones are joined and released on the GUI thread by the next start().
+_threads = set()
+
+
+def _release_finished_threads():
+    for thread in list(_threads):
+        if thread.isFinished():
+            thread.wait()
+            _threads.discard(thread)
+
+
+@atexit.register
+def _stop_reads():
+    for thread in list(_threads):
+        thread.canceled.set()
+        thread.wait(3000)
+
+
+class PdfLoader(QObject):
+    """Read a PDF on a thread, then open it on the GUI thread.
+
+    Exactly one of finished(PdfDocument), finished(None) after cancel() and
+    failed(error) is emitted. passwordNeeded(incorrect) may come first, any
+    number of times; answer it with retry(password) or cancel().
+    """
+    progress = Signal(dict)
+    finished = Signal(object)
+    failed = Signal(object)
+    passwordNeeded = Signal(bool)
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self.path = str(path)
+        self.password = None
+        self._data = None
+        self._thread = None
+        self._settled = False
+        self._canceled = threading.Event()
+
+    @property
+    def active(self):
+        """Started and not yet finished, failed or canceled."""
+        return self._thread is not None and not self._settled
+
+    def start(self):
+        if self._thread is not None or self._settled:
+            return
+        _release_finished_threads()
+        thread = _ReadThread(self.path, self._canceled)
+        self._thread = thread
+        _threads.add(thread)
+        thread.progressed.connect(self._read_progress)
+        thread.done.connect(self._read_done)
+        thread.error.connect(self._read_failed)
+        thread.start()
+
+    def retry(self, password):
+        """Open the bytes already read with another password; no second read."""
+        if self._settled or self._data is None:
+            return
+        self.password = password
+        QTimer.singleShot(0, self, self._open)
+
+    def cancel(self):
+        self._canceled.set()
+        if self._settled:
+            return
+        self._settled = True
+        self._data = None
+        self.finished.emit(None)
+
+    def _read_progress(self, data):
+        if not self._settled:
+            self.progress.emit(data)
+
+    def _read_failed(self, error):
+        if self._settled:
+            return
+        if isinstance(error, LoadCanceled):
+            self.cancel()
+            return
+        self._fail(error)
+
+    def _read_done(self, data):
+        # A done queued before cancel() arrives afterwards; it is dropped.
+        if self._settled:
+            return
+        self._data = data
+        self._open()
+
+    def _open(self):
+        if self._settled or self._data is None:
+            return
+        self.progress.emit(dict(stage='PDF 구조 확인', detail='암호와 문서 구조를 확인합니다.'))
+        document = PdfDocument()
+        try:
+            document.open_bytes(self._data, self.path, self.password)
+        except PasswordRequired as error:
+            self.passwordNeeded.emit(error.incorrect)
+            return
+        except Exception as error:
+            self._fail(error)
+            return
+        self._settled = True
+        self._data = None
+        self.finished.emit(document)
+
+    def _fail(self, error):
+        self._settled = True
+        self._data = None
+        self.failed.emit(error)
 
 
 def prepare_pdf(task):

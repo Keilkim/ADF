@@ -42,7 +42,8 @@ class TaskProgressDialog(QDialog):
         super().__init__(parent)
         self.canceled = False
         self.setWindowTitle(title)
-        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        # Modal to its own window only: other XDF windows stay usable.
+        self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(480)
         self.setMaximumWidth(680)
         outer = QVBoxLayout(self)

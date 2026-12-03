@@ -13,6 +13,8 @@ from .theme import ACCENT, ACCENT_TEXT, ACCENT_SOFT, ACCENT_SELECTED, WORKSPACE
 from .text_groups import new_text_box, text_group_at
 from .page_layout import spread_groups
 from .snapping import SnapIndex
+from .skeleton import ShimmerClock, paint_skeleton
+from .tabs import TAB_MIME
 
 
 RENDER_OVERSAMPLE = 1.5
@@ -56,14 +58,21 @@ class PageItem(QGraphicsItem):
 
     def paint(self, painter, option, widget=None):
         painter.fillRect(self.rect.translated(2, 3), QColor(0, 0, 0, 22))
-        painter.fillRect(self.rect, Qt.GlobalColor.white)
         if self.pixmap:
+            painter.fillRect(self.rect, Qt.GlobalColor.white)
             painter.save()
             painter.setClipRect(self.rect)
             painter.drawPixmap(self.pixmap_rect, self.pixmap, QRectF(self.pixmap.rect()))
             painter.restore()
         else:
-            painter.setPen(QColor('#a0a8b5'))
+            # Not rendered yet: the placeholder, its sweep shared across the
+            # scene so side-by-side pages move as one.
+            scene = self.scene()
+            span = scene.sceneRect() if scene is not None else self.sceneBoundingRect()
+            offset = self.scenePos().x()
+            paint_skeleton(painter, self.rect, ShimmerClock.instance().phase(),
+                           span.left()-offset, max(1.0, span.width()))
+            painter.setPen(QColor('#b4bcc8'))
             painter.drawText(self.rect, Qt.AlignmentFlag.AlignCenter, str(self.index + 1))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(255, 203, 65, 110))
@@ -300,9 +309,16 @@ class PdfView(QGraphicsView):
     objectSelectionChanged = Signal(object)
     escapeRequested = Signal()
     regionCopied = Signal()
+    # Once per load(): the pages in view are drawn (or could not be), so
+    # slower work such as thumbnails can start without delaying them.
+    renderSettled = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.settle_pending = False
+        # Where the paragraph editor goes when its placement ends; the
+        # window when None.
+        self.editor_home = None
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor(WORKSPACE))
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -415,15 +431,35 @@ class PdfView(QGraphicsView):
                 item = PageItem(i, width, height)
                 self.scene().addItem(item)
                 self.pages.append(item)
-            if document.opening_preview and document.opening_preview[0] == document.revision:
-                preview = QPixmap()
-                if preview.loadFromData(document.opening_preview[1]):
-                    self.pages[0].pixmap = preview
-                    self.pages[0].pixmap_rect = QRectF(self.pages[0].rect)
-                document.opening_preview = None
         self.layout_pages()
+        self.settle_pending = bool(self.pages)
         self.goto(self.current)
         self.update_stamp_cursor()
+        if not self.pages:
+            self.sync_shimmer(False)
+            self.renderSettled.emit()
+
+    def settle_render(self):
+        if self.settle_pending:
+            self.settle_pending = False
+            self.renderSettled.emit()
+
+    def sync_shimmer(self, waiting):
+        """Sweep the placeholders only while a page in view waits to be drawn."""
+        clock = ShimmerClock.instance()
+        if waiting and self.isVisible():
+            clock.subscribe(self)
+        else:
+            clock.unsubscribe(self)
+
+    def hideEvent(self, event):
+        self.sync_shimmer(False)
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.pages:
+            self.schedule_render()
 
     def invalidate_page(self, index):
         for key in list(self.snap_cache):
@@ -814,6 +850,8 @@ class PdfView(QGraphicsView):
 
     def render_visible(self):
         if not self.document or not self.document.doc:
+            self.sync_shimmer(False)
+            self.settle_render()
             return
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
         nearby = visible.adjusted(0, -100, 0, 100)
@@ -887,12 +925,19 @@ class PdfView(QGraphicsView):
                             self.pages[oldkey[0]].pixmap = None
                             self.pages[oldkey[0]].update()
                     self.render_timer.start(0)
+                    # More pages in view may still wait for their turn.
+                    self.sync_shimmer(any(t.pixmap is None and t.sceneBoundingRect().intersects(visible)
+                                          for t in targets))
                 except Exception as e:
+                    self.sync_shimmer(False)
+                    self.settle_render()
                     self.renderError.emit(str(e))
                 return
             p.pixmap, p.pixmap_rect = self.cache[key]
             self.cache.move_to_end(key)
             p.update()
+        self.sync_shimmer(False)
+        self.settle_render()
 
     def event(self, event):
         result = super().event(event)
@@ -1011,19 +1056,25 @@ class PdfView(QGraphicsView):
         return True
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()   # a dragged tab belongs to the window around the view
+        elif event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
             super().dragEnterEvent(event)
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+        elif event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls():
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+        elif event.mimeData().hasUrls():
             paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().lower().endswith('.pdf')]
             if paths:
                 self.filesDropped.emit(paths)
@@ -1784,7 +1835,7 @@ class PdfView(QGraphicsView):
         self.text_preview_pixmaps.clear()
         if self.text_placement:
             try:
-                self.text_placement.detach_editor(self.window())
+                self.text_placement.detach_editor(self.editor_home or self.window())
                 self.scene().removeItem(self.text_placement)
                 self.text_placement.deleteLater()
             except RuntimeError:
@@ -1817,10 +1868,13 @@ class ThumbnailDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(ACCENT_SOFT))
             painter.drawRoundedRect(body.adjusted(5, 3, -5, -3), 12, 12)
         painter.fillRect(page.translated(1, 2), QColor(0, 0, 0, 24))
-        painter.fillRect(page, Qt.GlobalColor.white)
         pm = index.data(THUMB_PIXMAP_ROLE)
         if isinstance(pm, QPixmap) and not pm.isNull():
+            painter.fillRect(page, Qt.GlobalColor.white)
             painter.drawPixmap(page, pm, QRectF(pm.rect()))
+        else:
+            # Not rendered yet; one sweep crosses the whole rail.
+            paint_skeleton(painter, page, ShimmerClock.instance().phase(), 0.0, max(1.0, float(view.viewport().width())))
         if selected and not hovered:
             outline = QColor(ACCENT)
             outline.setAlpha(110)
@@ -1901,6 +1955,45 @@ class ThumbnailList(QListWidget):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.render_visible)
         self.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(15))
+        # Thumbnails of a new document wait for the page view's first pages
+        # (see follow_view), or this long at most.
+        self.render_source = None
+        self.settle_fallback = QTimer(self)
+        self.settle_fallback.setSingleShot(True)
+        self.settle_fallback.setInterval(60)
+        self.settle_fallback.timeout.connect(self.start_rendering)
+
+    def follow_view(self, view):
+        """Render after `view` has drawn the pages it shows for the same document."""
+        if self.render_source is not None:
+            self.render_source.renderSettled.disconnect(self.view_settled)
+        self.render_source = view
+        if view is not None:
+            view.renderSettled.connect(self.view_settled)
+
+    def view_settled(self):
+        if self.settle_fallback.isActive():
+            self.start_rendering()
+
+    def start_rendering(self):
+        self.settle_fallback.stop()
+        self.timer.start(0)
+
+    def sync_shimmer(self, waiting):
+        clock = ShimmerClock.instance()
+        if waiting and self.isVisible():
+            clock.subscribe(self)
+        else:
+            clock.unsubscribe(self)
+
+    def hideEvent(self, event):
+        self.sync_shimmer(False)
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.count() and not self.settle_fallback.isActive():
+            self.timer.start(0)
 
     def load(self, document, current=0):
         self.set_hover_slot(None)
@@ -1920,7 +2013,14 @@ class ThumbnailList(QListWidget):
         if self.count():
             self.setCurrentRow(min(current, self.count()-1))
         self.blockSignals(False)
-        self.timer.start(0)
+        self.timer.stop()
+        source = self.render_source
+        if source is not None and source.document is document and source.settle_pending:
+            # The first page the person looks at comes before the rail.
+            self.settle_fallback.start()
+        else:
+            self.start_rendering()
+        self.sync_shimmer(bool(self.count()))
 
     def invalidate_page(self, index):
         if index in self.cache:
@@ -1929,6 +2029,7 @@ class ThumbnailList(QListWidget):
 
     def render_visible(self):
         if not self.document or not self.document.doc:
+            self.sync_shimmer(False)
             return
         self.update_thumbnail_layout()
         viewport = self.viewport().rect().adjusted(0, -180, 0, 180)
@@ -1948,11 +2049,14 @@ class ThumbnailList(QListWidget):
                         self.cache_bytes -= pixmap_bytes(old_pm)
                         self.item(old_index).setData(THUMB_PIXMAP_ROLE, None)
                     self.timer.start(0)
+                    self.sync_shimmer(True)
                 except Exception as e:
+                    self.sync_shimmer(False)
                     self.renderError.emit(str(e))
                 return
             if index in self.cache and self.visualItemRect(item).intersects(viewport):
                 self.cache.move_to_end(index)
+        self.sync_shimmer(False)
 
     def thumbnail_size(self, row):
         width = self.THUMB_WIDTH
@@ -2204,6 +2308,9 @@ class ThumbnailList(QListWidget):
         return self.count()
 
     def dropEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()   # a dragged tab is no page or file
+            return
         target = self.insertion_index_at(event.position())
         self.drag_active = False
         self.drop_y = None
@@ -2238,6 +2345,9 @@ class ThumbnailList(QListWidget):
             self.reordered.emit(order)
 
     def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+            return
         self.drag_active = True
         self.set_hover_slot(None)
         if event.mimeData().hasUrls():
@@ -2248,6 +2358,9 @@ class ThumbnailList(QListWidget):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.ignore()
+            return
         self.drag_active = True
         self.set_hover_slot(None)
         item = self.itemAt(event.position().toPoint())

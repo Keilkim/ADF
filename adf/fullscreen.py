@@ -90,6 +90,9 @@ class FullscreenReader(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        # The window that goes fullscreen: the document window itself, or the
+        # window that holds it as a tab. Chosen again on each entry.
+        self.top = window
         self.active = False
         self.stage = None
         self.panels = {}
@@ -112,9 +115,10 @@ class FullscreenReader(QObject):
         window, view = self.window, self.window.view
         if self.active or not window.document.page_count:
             return
-        self.normal_geometry = window.saveGeometry()
-        self.normal_rect = window.geometry()
-        self.was_maximized = window.isMaximized()
+        top = self.top = window.window()
+        self.normal_geometry = top.saveGeometry()
+        self.normal_rect = top.geometry()
+        self.was_maximized = top.isMaximized()
         self.minimum_size = window.minimumSize()
         self.splitter_sizes = window.reader_splitter.sizes()
         self.sidebar_width = window.sidebar.width() if window.page_sidebar.expanded else window.page_sidebar.expanded_width
@@ -158,7 +162,9 @@ class FullscreenReader(QObject):
             panel.installEventFilter(self)
         QApplication.instance().installEventFilter(self)
         self.update_action()
-        window.showFullScreen()
+        if top is not window and hasattr(top, 'enter_tab_fullscreen'):
+            top.enter_tab_fullscreen()
+        top.showFullScreen()
         self.layout_panels()
         view.fit('page')
         view.goto(window.current)
@@ -224,8 +230,13 @@ class FullscreenReader(QObject):
             self.layout_panels()
         elif watched in self.panels.values() and kind == QEvent.Type.LayoutRequest:
             self.layout_panels()
+        elif (kind == QEvent.Type.WindowStateChange and watched is self.top and self.top is not self.window
+                and not self.top.isFullScreen()):
+            # The outer window left fullscreen on its own (for example Win+Down);
+            # a standalone window notices this in MainWindow.changeEvent.
+            QTimer.singleShot(0, self.exit)
         elif kind == QEvent.Type.MouseMove and isinstance(watched, QWidget):
-            if watched.window() is self.window:
+            if watched.window() is self.top:
                 self.update_pointer(event.globalPosition().toPoint())
         elif kind == QEvent.Type.MouseButtonDblClick and watched is self.window.view.viewport():
             if (event.button() == Qt.MouseButton.LeftButton and not self.window.view.pen.enabled
@@ -234,7 +245,7 @@ class FullscreenReader(QObject):
                 self.exit()
                 return True
         elif kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
-            if (isinstance(watched, QWidget) and watched.window() is self.window
+            if (isinstance(watched, QWidget) and watched.window() is self.top
                     and not QApplication.activePopupWidget() and not QApplication.activeModalWidget()):
                 self.window.view.pen.cancel()
                 self.exit()
@@ -263,9 +274,12 @@ class FullscreenReader(QObject):
         for widget, visible in self.chrome:
             widget.setVisible(visible)
         window.setMinimumSize(self.minimum_size)
-        window.restoreGeometry(self.normal_geometry)
+        top = self.top
+        top.restoreGeometry(self.normal_geometry)
         if not self.was_maximized:
-            window.setGeometry(self.normal_rect)
+            top.setGeometry(self.normal_rect)
+        if top is not window and hasattr(top, 'exit_tab_fullscreen'):
+            top.exit_tab_fullscreen()
         view.setHorizontalScrollBarPolicy(self.scrollbars[0])
         view.setVerticalScrollBarPolicy(self.scrollbars[1])
         view.setBackgroundBrush(self.background)

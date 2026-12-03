@@ -267,3 +267,85 @@ class RenderingTests(unittest.TestCase):
         self.assertAlmostEqual(thumbs.insert_button.geometry().center().x(), thumbs.viewport().rect().center().x(), delta=1)
         thumbs.set_hover_slot(None)
         self.assertEqual(thumbs.item(0).sizeHint().height(), normal)
+
+    def test_first_view_page_renders_before_the_first_thumbnail(self):
+        import adf.viewer as viewer
+        order = []
+        original = viewer.page_raster
+
+        def view_raster(page, scale, clip=None, max_pixels=16_000_000):
+            order.append('view')
+            return original(page, scale, clip, max_pixels)
+
+        def thumbnail_pixmap(page, scale):
+            order.append('thumbnail')
+            return original(page, scale)[0]
+
+        other = Path(self.temp.name)/'order.pdf'
+        with pymupdf.open(self.source) as doc:
+            doc.save(other)
+        with patch.object(viewer, 'page_raster', view_raster), patch.object(viewer, 'page_pixmap', thumbnail_pixmap):
+            self.assertTrue(self.window.open_path(other))
+            QTest.qWait(200)
+        self.assertIn('thumbnail', order)
+        self.assertEqual(order[0], 'view')
+        self.assertFalse(self.window.view.settle_pending)
+
+    def test_placeholder_sweep_runs_only_while_pages_in_view_wait(self):
+        from adf.skeleton import ShimmerClock
+        clock = ShimmerClock.instance()
+        view = self.window.view
+
+        def forget_pixels():
+            view.cache.clear()
+            view.cache_bytes = 0
+            for page in view.pages:
+                page.pixmap = None
+
+        QTest.qWait(80)
+        self.assertNotIn(view, set(clock.subscribers))
+        self.assertFalse(clock.timer.isActive())
+        with patch('adf.fullscreen.motion_enabled', return_value=True):
+            view.set_mode('spread')
+            view.goto(1)            # pages 2 and 3 side by side
+            view.render_timer.stop()
+            forget_pixels()
+            view.render_visible()   # one of the two pages in view; the other waits
+            self.assertIn(view, set(clock.subscribers))
+            self.assertTrue(clock.timer.isActive())
+            self.assertGreater(clock.phase(), -1)
+            self.window.hide()
+            self.assertNotIn(view, set(clock.subscribers))
+            view.render_visible()   # a hidden view never starts the sweep again
+            self.assertNotIn(view, set(clock.subscribers))
+            self.window.show()
+            QTest.qWait(150)
+            self.assertTrue(all(page.pixmap is not None for page in view.pages[1:]))
+            self.assertNotIn(view, set(clock.subscribers))
+            self.assertFalse(clock.timer.isActive())
+        with patch('adf.fullscreen.motion_enabled', return_value=False):
+            view.render_timer.stop()
+            forget_pixels()
+            view.render_visible()
+            self.assertIn(view, set(clock.subscribers))
+            self.assertFalse(clock.timer.isActive())
+            self.assertEqual(clock.phase(), 0)
+            QTest.qWait(150)
+        self.assertFalse(clock.timer.isActive())
+
+    def test_unrendered_pages_and_thumbnails_paint_the_placeholder(self):
+        from adf.theme import SKELETON_BASE
+        view, thumbs = self.window.view, self.window.thumbnails
+        view.set_mode('single')
+        QTest.qWait(60)
+        view.render_timer.stop()
+        thumbs.timer.stop()
+        page = view.pages[view.current]
+        page.pixmap = None
+        thumbs.item(0).setData(THUMB_PIXMAP_ROLE, None)
+        center = view.mapFromScene(page.sceneBoundingRect().center()) + QPointF(0, 30).toPoint()
+        image = view.viewport().grab().toImage()
+        self.assertEqual(image.pixelColor(center).name(), SKELETON_BASE)
+        rect = thumbs.thumbnail_rect(0)
+        image = thumbs.viewport().grab().toImage()
+        self.assertEqual(image.pixelColor(rect.center().toPoint() + QPointF(0, 20).toPoint()).name(), SKELETON_BASE)

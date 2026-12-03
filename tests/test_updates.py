@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pymupdf
-from PySide6.QtCore import QEasingCurve, QPoint, QSettings, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
@@ -1139,6 +1139,234 @@ class UpdateWindowTests(unittest.TestCase):
         self.assertFalse(self.window.settings.value('updates/auto', True, type=bool))
         self.assertFalse(self.service.enabled)
 
+
+class TabbedUpdateTests(unittest.TestCase):
+    """One update with several documents open in tabs and windows of one XDF."""
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        from adf.app import MainWindow
+        from adf.window_manager import WindowManager
+        for target, value in [('adf.agent.running', False), ('adf.agent.stop', False),
+                              ('adf.fullscreen.motion_enabled', False)]:
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # The prompts that offer an update are dialogs; these tests click the button.
+        for name in ('offer_update', 'offer_new_version'):
+            patcher = patch.object(MainWindow, name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        without_smart_app_control(self)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.paths = {}
+        for name in ('alpha', 'bravo', 'charlie'):
+            path = self.root/f'{name}.pdf'
+            with pymupdf.open() as doc:
+                doc.new_page(width=360, height=480).insert_text((40, 60), name)
+                doc.new_page(width=360, height=480)
+                doc.save(path)
+            self.paths[name] = str(path)
+        self.manager = WindowManager(smoke=True)
+        self.manager.settings.remove('tabs/mode')
+        self.manager.session_file = self.root/'update-session.json'
+        self.service = UpdateService(self.manager.settings, self.root/'updates', current='0.3.27',
+                                     platform='win32', releases='http://127.0.0.1:9/releases', parent=self.manager)
+        self.addCleanup(self.manager.settings.remove, 'updates')
+        self.addCleanup(self.service.shutdown)
+        with patch('adf.agent.ensure'):
+            self.manager.ensure_updates(self.service)
+        self.service.timer.stop()
+        self.host = self.manager.new_host()
+        self.home = self.manager.new_tab(self.host)
+        self.host.show()
+        self.package = Package('0.3.28', 'ADF-Update-0.3.27-to-0.3.28.exe', digest(b'installer'), 'patch')
+        (self.root/'updates'/self.package.name).write_bytes(b'installer')
+
+    def tearDown(self):
+        from adf.app import MainWindow
+        from adf.tabs import DocumentHost
+        hosts = list(dict.fromkeys(self.manager.hosts + [self.host] + getattr(self, 'other_hosts', [])))
+        with patch.object(MainWindow, 'maybe_save', return_value=True), \
+                patch.object(DocumentHost, 'ask_dirty_tabs', return_value='discard'):
+            for host in hosts:
+                try:
+                    tabs = host.tabs()
+                except RuntimeError:
+                    continue
+                for tab in tabs:
+                    tab.installing_update = False
+                    if tab.loading is not None:
+                        tab.cancel_loading()
+                    for timer in tab.findChildren(QTimer):
+                        timer.stop()
+                if host.isVisible():
+                    host.close()
+                host.deleteLater()
+        self.app.processEvents()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+        self.manager.settings.remove('tabs/mode')
+
+    def wait_loaded(self):
+        wait_until(lambda: all(tab.loading is None for tab in self.manager.all_tabs()))
+        self.app.processEvents()
+
+    def three_documents(self):
+        """alpha and bravo as tabs of the first window, charlie in a window of its own; charlie in front."""
+        alpha, bravo = self.manager.open_paths([self.paths['alpha'], self.paths['bravo']], origin=self.home)
+        self.assertIs(alpha, self.home)
+        other = self.manager.new_host()
+        self.other_hosts = [other]
+        (charlie,) = self.manager.open_paths([self.paths['charlie']], target=other)
+        self.wait_loaded()
+        other.activateWindow()
+        QTest.qWaitForWindowActive(other)
+        self.manager.host_activated(other)
+        self.assertIs(self.manager.active_tab(), charlie)
+        return alpha, bravo, charlie, other
+
+    def ready(self):
+        self.service.package = self.package
+        self.service._set('ready', announce=True)
+
+    @staticmethod
+    def installer_application(application):
+        """Stand in for the application where the install quits it; elsewhere tabs keep the real one."""
+        real = QApplication.instance
+        installing = ('finish_update_install', 'wait_for_installer', 'reopen_after_update')
+
+        def instance():
+            return application if sys._getframe(1).f_code.co_name in installing else real()
+        return patch.object(QApplication, 'instance', instance)
+
+    def test_cancel_in_another_tab_keeps_every_document_and_starts_no_installer(self):
+        alpha, bravo, charlie, other = self.three_documents()
+        bravo.edit(lambda: bravo.document.rotate([0], 90))
+        self.ready()
+        prompts = []
+
+        def answer(box):
+            prompts.append(box.text())
+            next(button for button in box.buttons() if button.text() == '취소').click()
+            return 0
+        # The person clicks the button of the document in front: charlie's.
+        with patch('adf.updates.other_windows', return_value={}) as windows, \
+             patch('adf.app.QMessageBox.exec', answer), \
+             patch('adf.app.QProcess.startDetached') as start:
+            charlie.update_button.click()
+            self.assertTrue(self.service.paused)
+            self.assertTrue(self.manager.installing())
+            wait_until(lambda: prompts and not charlie.installing_update)
+            self.wait_loaded()
+        self.assertEqual(prompts, ['저장하지 않은 변경 사항이 있습니다.'])
+        start.assert_not_called()
+        windows.assert_not_called()
+        self.assertFalse(self.service.paused)
+        self.assertFalse(self.manager.installing())
+        self.assertTrue(bravo.document.dirty, 'the canceled document keeps its changes')
+        self.assertIs(self.manager.host_of(bravo), self.host)
+        self.assertTrue(self.host.isVisible())
+        self.assertEqual(self.manager.host_of(charlie), other)
+        # alpha closed before bravo answered; alpha opens again, next to charlie.
+        reopened = self.manager.find_tab(self.paths['alpha'])
+        self.assertIsNotNone(reopened)
+        self.assertEqual(reopened.document.page_count, 2)
+        self.assertIs(self.manager.host_of(reopened), other)
+        self.assertIs(other.current_tab(), charlie)
+        self.assertFalse(self.manager.session_file.exists())
+        self.assertTrue(charlie.update_button.isEnabled())
+
+    def test_update_closes_every_tab_and_leaves_the_session_for_the_new_version(self):
+        alpha, bravo, charlie, other = self.three_documents()
+        self.ready()
+        application = Mock()
+
+        def start(program, arguments):
+            Path(next(argument for argument in arguments if argument.startswith('/LOG='))[5:]).write_text('Log opened')
+            return True, 4321
+        with patch('adf.updates.other_windows', return_value={}), \
+             patch('adf.updates.running', return_value={4321}), \
+             self.installer_application(application), \
+             patch('adf.app.QProcess.startDetached', side_effect=start) as started:
+            # charlie's tab installs; alpha's tab owns the notification.
+            self.assertIs(self.manager.update_owner, alpha)
+            charlie.update_button.click()
+            wait_until(lambda: application.quit.called)
+        program, arguments = started.call_args.args
+        # The installer itself reopens the document in front: charlie.
+        self.assertIn(f'/ADFOPEN={self.paths["charlie"]}', arguments)
+        self.assertEqual(len([argument for argument in arguments if argument.startswith('/ADFOPEN=')]), 1)
+        session = json.loads(self.manager.session_file.read_text(encoding='utf-8'))
+        self.assertEqual(session['version'], '0.3.28')
+        self.assertEqual(session['paths'], [self.paths['charlie'], self.paths['alpha'], self.paths['bravo']])
+        self.assertLess(abs(time.time() - session['time']), 60)
+        self.assertEqual(self.manager.hosts, [])
+        self.assertFalse(self.host.isVisible())
+        self.assertFalse(other.isVisible())
+        self.assertEqual(other.tabs(), [charlie], 'the installing tab stays until XDF quits')
+        self.assertTrue(self.manager.installing())
+        self.assertIs(charlie.updates, self.service, 'closing the owner tab left the service with the installer')
+        self.assertIs(self.manager.updates, self.service)
+
+    def test_installer_that_cannot_start_reopens_every_document(self):
+        alpha, bravo, charlie, other = self.three_documents()
+        self.ready()
+        application = Mock()
+        with patch('adf.updates.other_windows', return_value={}), \
+             self.installer_application(application), \
+             patch('adf.app.QMessageBox.warning') as warning, \
+             patch('adf.app.QProcess.startDetached', return_value=(False, 0)):
+            charlie.update_button.click()
+            wait_until(lambda: warning.called)
+            self.wait_loaded()
+        self.assertIn('시작하지 못했습니다', warning.call_args.args[2])
+        self.assertTrue(other.isVisible())
+        self.assertEqual(self.manager.hosts, [other])
+        self.assertEqual([Path(tab.document.path).name for tab in other.tabs()],
+                         ['charlie.pdf', 'alpha.pdf', 'bravo.pdf'])
+        self.assertIs(other.current_tab(), charlie, 'the front document stays in front')
+        self.assertFalse(self.manager.session_file.exists())
+        self.assertFalse(self.manager.installing())
+        self.assertFalse(self.service.paused)
+
+    def test_session_is_read_once_and_only_when_fresh_and_for_this_version(self):
+        from adf import __version__
+        from adf.window_manager import SESSION_FRESH
+        paths = [self.paths['bravo'], self.paths['alpha'], self.paths['charlie']]
+        self.manager.write_session(__version__, paths)
+        self.assertEqual(self.manager.read_session(), paths)
+        self.assertEqual(self.manager.read_session(), [], 'a session reopens once')
+        self.manager.write_session('0.0.1', paths)
+        self.assertEqual(self.manager.read_session(), [], 'another version ignores it')
+        self.assertFalse(self.manager.session_file.exists())
+        self.manager.session_file.write_text(json.dumps({'version': __version__, 'time': time.time() - SESSION_FRESH - 5,
+                                                         'paths': paths}), encoding='utf-8')
+        self.assertEqual(self.manager.read_session(), [], 'a stale session is ignored')
+        self.manager.session_file.write_text('{broken', encoding='utf-8')
+        self.assertEqual(self.manager.read_session(), [])
+        Path(self.paths['charlie']).unlink()
+        self.manager.write_session(__version__, paths)
+        self.assertEqual(self.manager.read_session(), paths[:2], 'a deleted document is left out')
+
+    def test_new_version_opens_the_rest_of_the_session_behind_the_first(self):
+        from adf import __version__
+        paths = [self.paths['bravo'], self.paths['alpha'], self.paths['charlie']]
+        self.manager.write_session(__version__, paths)
+        # The installer started XDF with /ADFOPEN, the session's first document.
+        (first,) = self.manager.open_paths([paths[0]], origin=self.home)
+        tabs = self.manager.consume_session(paths[0], origin=first)
+        self.wait_loaded()
+        self.assertEqual(len(tabs), 2)
+        self.assertEqual([Path(tab.document.path).name for tab in self.host.tabs()],
+                         ['bravo.pdf', 'alpha.pdf', 'charlie.pdf'])
+        self.assertIs(self.host.current_tab(), first)
+        self.assertEqual(self.manager.consume_session(paths[0], origin=first), [])
 
 
 class BackgroundAgentTests(unittest.TestCase):
