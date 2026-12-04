@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 180
     env:
       TAG: ${{ inputs.tag }}
-      QT_QPA_PLATFORM: cocoa
+      QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
     outputs:
       source: ${{ steps.source.outputs.commit }}
@@ -61,6 +61,12 @@ jobs:
           .venv/bin/python scripts/prepare-ocr.py
           mkdir -p .tools/verification
           .venv/bin/python -m pytest -q --junitxml=.tools/verification/tests.xml
+
+      - name: Verify the native Cocoa workspace
+        working-directory: source
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: .venv/bin/python ../automation/scripts/test-cocoa-workspace.py
 
       - name: Sign, notarize and staple app and DMG
         working-directory: source

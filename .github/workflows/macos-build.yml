@@ -15,13 +15,19 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      QT_QPA_PLATFORM: cocoa
+      QT_QPA_PLATFORM: offscreen
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
     steps:
       - name: Check out the release source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Check out the native desktop verification tools
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: .tools/release-workflow
           persist-credentials: false
 
       - name: Set up Python for Apple Silicon
@@ -40,6 +46,11 @@ jobs:
         run: |
           mkdir -p .tools/verification
           .venv/bin/python -m pytest -q --junitxml=.tools/verification/tests.xml
+
+      - name: Verify gallery, hover and tab gestures on the Cocoa desktop
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: .venv/bin/python .tools/release-workflow/scripts/test-cocoa-workspace.py
 
       - name: Build and verify the test DMG
         run: bash scripts/build-macos.sh
