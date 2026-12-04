@@ -76,6 +76,9 @@ def _read_pdf(path, progress, canceled, expected_size, output=None):
         after = os.fstat(stream.fileno())
         if done != total or grew or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise OSError(CHANGED_WHILE_READING)
+    # The last read and its progress notification can also be canceled.
+    if canceled is not None and canceled():
+        raise LoadCanceled()
     return data
 
 

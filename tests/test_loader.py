@@ -151,11 +151,14 @@ class LoaderTests(unittest.TestCase):
         events = dict(finished=[], failed=[])
         loader.finished.connect(events['finished'].append)
         loader.failed.connect(events['failed'].append)
-        loader.start()
-        # Let the read finish and queue its result without delivering it.
-        self.assertTrue(loader._thread.wait(5000))
-        loader.cancel()
-        QTest.qWait(50)
+        paths, observe_files = self.observed_working_files()
+        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files:
+            loader.start()
+            # The queued result owns the working copy until its event is delivered.
+            self.assertTrue(loader._thread.wait(5000))
+            self.assertTrue(paths[0].is_file())
+            loader.cancel()
+            self.assertTrue(wait_for(lambda: not paths[0].parent.exists()))
         self.assertEqual(events, dict(finished=[None], failed=[]))
 
     def test_password_retry_reuses_the_bytes(self):
@@ -284,27 +287,36 @@ class LoaderTests(unittest.TestCase):
                     document.close()
 
     def test_cancelled_spill_removes_partial_working_file(self):
-        paths = []
-        finished = []
+        real_read = loading._read_pdf
+        for stop_at in (loading.READ_CHUNK, self.large.stat().st_size):
+            with self.subTest(cancel_after_bytes=stop_at):
+                paths, observe_files = self.observed_working_files()
+                written, resume = threading.Event(), threading.Event()
 
-        class ObservedFile(loading.WorkingPdf):
-            def __init__(self):
-                super().__init__()
-                paths.append(self.path)
+                def read(path, progress, canceled, expected_size, output):
+                    def checkpoint(update):
+                        progress(update)
+                        if update['completed'] == stop_at:
+                            written.set()
+                            if not resume.wait(5):
+                                raise TimeoutError('Reader was not released after cancellation')
+                    return real_read(path, checkpoint, canceled, expected_size, output)
 
-        loader = PdfLoader(self.large)
-        loader.finished.connect(finished.append)
-        with (patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1),
-              patch('adf.loading.WorkingPdf', ObservedFile),
-              patch('adf.loading.READ_CHUNK_DELAY', .1)):
-            loader.start()
-            try:
-                wait_for(lambda: bool(paths) and paths[0].is_file(), 2000)
-            finally:
-                loader.cancel()
-                self.assertTrue(loader._thread.wait(5000))
-        self.assertEqual(finished, [None])
-        self.assertFalse(paths[0].parent.exists())
+                finished = []
+                loader = PdfLoader(self.large)
+                loader.finished.connect(finished.append)
+                with (patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files,
+                      patch('adf.loading._read_pdf', read)):
+                    loader.start()
+                    try:
+                        self.assertTrue(wait_for(written.is_set))
+                        self.assertTrue(paths[0].is_file())
+                    finally:
+                        loader.cancel()
+                        resume.set()
+                        self.assertTrue(loader._thread.wait(5000))
+                self.assertEqual(finished, [None])
+                self.assertFalse(paths[0].parent.exists())
 
     def observed_working_files(self):
         paths = []
