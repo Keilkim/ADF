@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import unicodedata
 from xml.etree import ElementTree
 
 
@@ -24,7 +25,7 @@ def prepare(source, version, output):
     build_hashes = {}
     for line in (release/sums).read_text(encoding='utf-8').splitlines():
         checksum, name = line.split('  ', 1)
-        build_hashes[name] = checksum
+        build_hashes[unicodedata.normalize('NFC', name)] = checksum
     files = {f'ADF-{suffix}.dmg': f'ADF-{suffix}.dmg',
              f'ADF-Source-{suffix}.zip': f'ADF-Source-{suffix}.zip',
              f'ADF-ThirdParty-Sources-{suffix}.zip': f'ADF-ThirdParty-Sources-{suffix}.zip',
