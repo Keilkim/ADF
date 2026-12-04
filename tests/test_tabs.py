@@ -139,7 +139,9 @@ class TabTests(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while any(tab.loading is not None for tab in tabs):
             self.assertLess(time.monotonic(), deadline, 'opening did not finish')
-            QTest.qWait(10)
+            self.app.processEvents()
+            # Let the Python read threads run between event turns, as app.exec() does.
+            time.sleep(0.01)
         self.app.processEvents()
 
     def open(self, *names, **options):

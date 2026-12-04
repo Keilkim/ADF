@@ -175,6 +175,14 @@ class ThumbnailList(QListWidget):
         self._typed_from = set()
         super().clearSelection()
 
+    def scrollToItem(self, item, hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        if item is not None and not self.visualItemRect(item).isValid():
+            # A batched icon view ignores a jump to a row it has not placed yet.
+            self.setLayoutMode(QListView.LayoutMode.SinglePass)
+            self.doItemsLayout()
+            self.setLayoutMode(QListView.LayoutMode.Batched)
+        super().scrollToItem(item, hint)
+
     def _schedule(self, *_):
         if self.isVisible() and not self._timer.isActive():
             self._timer.start(0)
@@ -189,11 +197,6 @@ class ThumbnailList(QListWidget):
         target, self._reveal_on_show = self._reveal_on_show, None
         if not target or not self.item(target).isSelected():
             return  # nothing chosen, or page 1, which already opens at the top
-        # Batched layout places far rows only after several event turns, so lay
-        # every row out once; the first render turn then draws the page itself.
-        self.setLayoutMode(QListView.LayoutMode.SinglePass)
-        self.doItemsLayout()
-        self.setLayoutMode(QListView.LayoutMode.Batched)
         self.scrollToItem(self.item(target), QAbstractItemView.ScrollHint.PositionAtTop)
 
     def resizeEvent(self, event):

@@ -542,6 +542,8 @@ class RenderingTests(unittest.TestCase):
             for _ in range(1000):
                 document.new_page()
             picker = ThumbnailList(document)
+            # Exercise a distant jump before the layout has placed all 1,000 rows.
+            picker.setBatchSize(2)
             picker.resize(760, 520)
             picker.show()
             try:
