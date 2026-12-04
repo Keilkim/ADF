@@ -13,6 +13,14 @@ git pull --ff-only origin main
 bash scripts/configure-macos-signing.sh "/경로/XDF-Developer-ID.p12" "/경로/AuthKey_KEYID.p8"
 ```
 
+공개된 버전 태그가 있으면 GitHub의 **Actions → Sign and publish macOS release**에서 그 태그를 지정합니다. 아래 명령으로도 실행할 수 있습니다.
+
+```bash
+gh workflow run macos-release.yml --repo Keilkim/ADF --ref main -f tag=v0.3.49
+```
+
+실행기는 해당 태그의 소스를 검사하고 앱과 DMG를 각각 서명·공증합니다. DMG를 마운트해 앱 실행·PDF 처리·HWPX 변환을 확인한 후 GitHub 릴리스에 DMG·소스·사용안내·검증 기록을 올립니다. Mac 앱이 읽는 해시 목록은 이 파일들을 확인한 다음 마지막에 게시합니다.
+
 2026-09-10 기준 인수인계입니다. Apple Silicon(arm64) Mac의 macOS 26.3.1에서 소스 검사, 앱 번들·DMG 빌드, 패키지 정적 검사와 설치 앱 검사를 수행했습니다. 결과와 남은 항목은 [현재 검증과 배포 상태](#현재-검증과-배포-상태)에 있습니다. 현재 공개된 0.3.24 설치 파일은 Windows용입니다.
 
 ## 지원 범위

@@ -1,0 +1,141 @@
+name: Sign and publish macOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published XDF release tag to add macOS downloads to
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      TAG: ${{ inputs.tag }}
+      QT_QPA_PLATFORM: cocoa
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    outputs:
+      source: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: automation
+
+      - name: Select the published release commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          sha=$(git -C automation rev-parse --verify "refs/tags/${TAG}^{commit}")
+          git -C automation merge-base --is-ancestor "$sha" HEAD
+          git -C automation worktree add --detach "$GITHUB_WORKSPACE/source" "$sha"
+          actual=$(cd source && python3 -c 'from adf import __version__; print(__version__)')
+          [[ "v$actual" == "$TAG" ]]
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12.10'
+          architecture: arm64
+
+      - name: Test release source on macOS
+        working-directory: source
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          .venv/bin/python scripts/prepare-ocr.py
+          mkdir -p .tools/verification
+          .venv/bin/python -m pytest -q --junitxml=.tools/verification/tests.xml
+
+      - name: Sign, notarize and staple app and DMG
+        working-directory: source
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: bash ../automation/scripts/ci-sign-macos.sh
+
+      - name: Verify the notarized disk image and its installed app
+        working-directory: source
+        run: |
+          dmg="release/ADF-${TAG#v}-macOS.dmg"
+          xcrun stapler validate "$dmg"
+          mountpoint=$(mktemp -d "$RUNNER_TEMP/xdf-volume.XXXXXXXX")
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mountpoint"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          app="$mountpoint/ADF.app"
+          xcrun stapler validate "$app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose "$app"
+          binary="$app/Contents/MacOS/ADF"
+          mkdir -p .tools/verification/smoke-macos
+          "$binary" --smoke-test "$PWD/.tools/verification/smoke-macos/smoke.json"
+          .venv/bin/python scripts/test-frozen-worker.py "$binary" --report .tools/verification/worker-macos.json
+          .venv/bin/python scripts/test-frozen-hwpx.py "$binary" --report .tools/verification/hwpx-macos.json
+          .venv/bin/python ../automation/scripts/prepare-macos-assets.py "${TAG#v}" "$GITHUB_WORKSPACE/public"
+
+      - name: Retain the verified assets for publication
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: XDF-signed-macOS-${{ github.run_id }}
+          path: public/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE: ${{ needs.sign.outputs.source }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: XDF-signed-macOS-${{ github.run_id }}
+          path: public
+      - name: Publish macOS assets, then the update manifest
+        working-directory: public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$SOURCE" ]]
+          sums="SHA256SUMS-${TAG#v}-macOS.txt"
+          sha256sum --check --strict "$sums"
+          remote="$RUNNER_TEMP/assets.json"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets > "$remote"
+          # Refuse conflicts before uploading anything. A retry can reuse an identical asset.
+          for file in *; do
+            digest=$(jq -r --arg n "$file" '.assets[] | select(.name == $n) | .digest' "$remote")
+            [[ -z "$digest" || "$digest" == "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]
+          done
+          for file in ADF-* "$sums"; do
+            if ! jq -e --arg n "$file" 'any(.assets[]; .name == $n)' "$remote" >/dev/null; then
+              gh release upload "$TAG" "$file" -R "$GITHUB_REPOSITORY"
+            fi
+          done
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets > "$remote"
+          for file in *; do
+            digest=$(jq -r --arg n "$file" '.assets[] | select(.name == $n) | .digest' "$remote")
+            [[ "$digest" == "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]
+          done
