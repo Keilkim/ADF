@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFrame,
     QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QToolButton,
     QLineEdit, QSlider, QVBoxLayout, QWidget)
 
-from .theme import ACCENT, ACCENT_HOVER
+from .theme import ACCENT, button_icon, icon
 from .pen_widgets import ColorField
 
 
@@ -36,7 +36,7 @@ def shape_icon(kind):
     else:
         painter.drawLine(4,16,16,4)
     painter.end()
-    return QIcon(pixmap)
+    return button_icon(pixmap)
 
 
 def color_icon(color):
@@ -74,7 +74,7 @@ class ColorValueButton(QToolButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(ACCENT if self.hasFocus() else '#d9dee7'),1))
-        painter.setBrush(QColor('#eef1f6' if self.underMouse() else '#f6f7fa'))
+        painter.setBrush(QColor('#f6f7fa'))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),7,7)
         color_icon(self.color.name() if self.color is not None else None).paint(painter,6,4,24,24)
         painter.setPen(QColor('#465064'))
@@ -82,7 +82,7 @@ class ColorValueButton(QToolButton):
         font.setPointSizeF(8.5)
         painter.setFont(font)
         painter.drawText(QRectF(34,0,self.width()-51,self.height()),Qt.AlignmentFlag.AlignVCenter,self.text())
-        painter.setPen(QPen(QColor('#8993a3'),1.2))
+        painter.setPen(QPen(QColor(ACCENT if self.isEnabled() and self.underMouse() else '#8993a3'),1.2))
         painter.drawLine(self.width()-14,14,self.width()-11,17)
         painter.drawLine(self.width()-11,17,self.width()-8,14)
 
@@ -135,7 +135,7 @@ class ShapeColorMenu(QWidget):
         self.preset_toggle.setObjectName('shapePresetToggle')
         self.preset_toggle.setCheckable(True)
         self.preset_toggle.setText('기본색 펼치기')
-        self.preset_toggle.setArrowType(Qt.ArrowType.DownArrow)
+        self.preset_toggle.setIcon(icon('down'))
         self.preset_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.preset_toggle.setAccessibleName('기본색 팔레트 펼치기 및 접기')
         self.preset_toggle.toggled.connect(self.toggle_presets)
@@ -179,15 +179,12 @@ class ShapeColorMenu(QWidget):
             QFrame#shapeColorPanel { background: white; border: 1px solid #d9dee7; border-radius: 12px; }
             QLabel { border: none; background: transparent; }
             QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
-            QToolButton:hover { background: #eef1f6; }
             QToolButton:focus { border-color: @ACCENT@; }
             QToolButton#shapeSwatch { padding: 0; border-radius: 4px; }
             QToolButton#shapeSwatch:checked { border-color: #697587; }
             QToolButton#shapePresetToggle { background: transparent; color: #7b8798; padding: 1px 0;
                 border: none; font-size: 9pt; }
-            QToolButton#shapePresetToggle:hover { color: #465064; }
             QToolButton#shapeColorApply { background: @ACCENT@; color: white; padding: 5px 10px; }
-            QToolButton#shapeColorApply:hover { background: @ACCENT_HOVER@; }
             QLineEdit { background: #f1f3f7; padding: 5px 8px; border-radius: 6px; }
             QSlider#shapeHue { min-height: 18px; }
             QSlider#shapeHue::groove:horizontal { height: 6px; border: none; border-radius: 3px;
@@ -195,7 +192,7 @@ class ShapeColorMenu(QWidget):
                 stop:0.33 #14a88a,stop:0.5 #16a6b6,stop:0.67 #4177de,stop:0.83 #a05ad6,stop:1 #e44768); }
             QSlider#shapeHue::handle:horizontal { width: 12px; margin: -3px 0; background: white;
                 border: 1px solid #aeb8c6; border-radius: 6px; }
-        '''.replace('@ACCENT@',ACCENT).replace('@ACCENT_HOVER@',ACCENT_HOVER))
+        '''.replace('@ACCENT@',ACCENT))
 
     def stage(self, color):
         self.field.set_color(color)
@@ -228,7 +225,7 @@ class ShapeColorMenu(QWidget):
     def toggle_presets(self, checked):
         self.preset_grid.setVisible(checked)
         self.preset_toggle.setText('기본색 접기' if checked else '기본색 펼치기')
-        self.preset_toggle.setArrowType(Qt.ArrowType.UpArrow if checked else Qt.ArrowType.DownArrow)
+        self.preset_toggle.setIcon(icon('up' if checked else 'down'))
         if self.isVisible():
             self.position()
 
@@ -316,7 +313,6 @@ class ShapeProperties(QFrame):
             QLabel { background: transparent; border: none; }
             QToolButton { padding: 2px; border: 1px solid transparent; border-radius: 7px; }
             QToolButton:checked { background: #f7e3e6; border-color: #dfa29e; }
-            QToolButton:hover { background: #eef2f7; }
             QToolButton:focus { border-color: '''+ACCENT+'''; }
             QDoubleSpinBox { padding: 4px 18px 4px 7px; }
         ''')

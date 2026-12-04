@@ -81,10 +81,10 @@ class IntroDialog(QDialog):
             QLabel#tourTitle { color: #252528; font-size: 15pt; font-weight: 600; }
             QLabel#tourCounter { color: #7a7a7e; font-size: 9pt; }
             QPushButton { color: #626268; background: transparent; border: none; border-radius: 8px; padding: 7px 10px; }
-            QPushButton:hover, QPushButton:focus { background: #e5e5e8; }
+            QPushButton:focus { background: #e5e5e8; }
             QPushButton:pressed { background: #ceced2; }
             QPushButton#tourNext { background: #d83c20; color: white; font-weight: 600; }
-            QPushButton#tourNext:hover, QPushButton#tourNext:focus { background: #b8321a; }
+            QPushButton#tourNext:focus { background: #b8321a; }
         ''')
         self.window.installEventFilter(self)
         self.window.toolbar.installEventFilter(self)

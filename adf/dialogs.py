@@ -367,7 +367,7 @@ PAGE_FILE_FILTER = 'PDF 및 이미지 (*.pdf *.png *.jpg *.jpeg);;PDF (*.pdf);;�
 class MergeDialog(QDialog):
     def __init__(self, parent=None, paths=None, purpose="merge", current_page=0, document_pages=0, insert_index=None):
         super().__init__(parent)
-        from .theme import icon
+        from .theme import IconPushButton, icon
 
         self.is_insert = purpose in {"insert", "pages"}
         self.allow_images = purpose == 'pages'
@@ -385,7 +385,7 @@ class MergeDialog(QDialog):
         heading.setStyleSheet("font-size: 18pt; font-weight: 650; color: #263244;")
         layout.addWidget(heading)
         top = QHBoxLayout()
-        self.add_button = QPushButton("파일 추가…")
+        self.add_button = IconPushButton("파일 추가…")
         self.add_button.setIcon(icon("plus"))
         self.add_button.clicked.connect(self.choose_files)
         top.addWidget(self.add_button)

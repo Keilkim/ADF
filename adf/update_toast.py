@@ -10,7 +10,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QTi
 from PySide6.QtGui import QAccessible, QAccessibleEvent, QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from .brand import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TEXT
+from .brand import ACCENT, ACCENT_TEXT
 
 SNOOZE_HOUR = 9
 
@@ -161,15 +161,12 @@ class UpdateToast(QFrame):
             QLabel#updateToastTitle { color: ACCENT_TEXT; font-size: 10.5pt; font-weight: 600; }
             QPushButton { border-radius: 7px; padding: 7px 12px; font-size: 9pt; }
             QPushButton#updateToastLater { background: white; color: #514b46; border: 1px solid #d8cec7; }
-            QPushButton#updateToastLater:hover { background: ACCENT_SOFT; }
             QPushButton#updateToastLater:pressed { background: #f2ded4; }
             QPushButton#updateToastProceed { background: ACCENT; color: #211b18; border: none; font-weight: 600; }
-            QPushButton#updateToastProceed:hover { background: ACCENT_HOVER; color: white; }
             QPushButton#updateToastProceed:pressed { background: ACCENT_TEXT; color: white; }
             QPushButton#updateToastProceed:disabled { background: #e8ded8; color: #6b625b; }
             QPushButton:focus { border: 2px solid ACCENT_TEXT; }
-        '''.replace('ACCENT_HOVER', ACCENT_HOVER).replace('ACCENT_TEXT', ACCENT_TEXT)
-           .replace('ACCENT_SOFT', ACCENT_SOFT).replace('ACCENT', ACCENT))
+        '''.replace('ACCENT_TEXT', ACCENT_TEXT).replace('ACCENT', ACCENT))
         self.animation = QPropertyAnimation(self, b'pos', self)
         self.reminder = QTimer(self)
         self.reminder.setInterval(self.REMIND_INTERVAL)

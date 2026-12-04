@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import QByteArray, QEvent, QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QDrag, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMainWindow, QMenu, QMessageBox,
-                               QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from .brand import ACCENT
 
@@ -82,10 +82,15 @@ def dragged_tab(mime, source, manager):
     payload = tab_payload(mime)
     if payload is None or manager is None or payload['pid'] != os.getpid():
         return None
-    if not isinstance(source, DocumentTabBar):
-        return None
     tab = manager.tab_by_serial(payload['tab'])
-    if tab is None or source.index_of(tab) < 0:
+    if tab is None:
+        return None
+    if source is None:
+        # Native drag backends can omit the QObject source. Only accept the
+        # missing source while this exact tab is in its own bar's drag loop.
+        bar = manager.host_of(tab).bar
+        return tab if bar.dragging is tab else None
+    if not isinstance(source, DocumentTabBar) or source.index_of(tab) < 0:
         return None
     return tab
 
@@ -95,6 +100,7 @@ def drag_outcome(action, button_down, window_under_cursor):
 
     A drop nobody took tears the tab off only when the button was really
     released (Esc leaves it pressed) and the pointer is not over an XDF window.
+    Drops on a document window are handled by DocumentHost.
     """
     if action != Qt.DropAction.IgnoreAction:
         return 'dropped'
@@ -160,6 +166,10 @@ class DocumentTabBar(QTabBar):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('documentTabs')
+        close_hint = self.style().styleHint(QStyle.StyleHint.SH_TabBar_CloseButtonPosition, None, self)
+        self.close_side = QTabBar.ButtonPosition(close_hint)
+        self.spinner_side = (QTabBar.ButtonPosition.LeftSide if self.close_side == QTabBar.ButtonPosition.RightSide
+                             else QTabBar.ButtonPosition.RightSide)
         self.setMovable(True)
         self.setTabsClosable(True)
         self.setDocumentMode(True)
@@ -174,6 +184,26 @@ class DocumentTabBar(QTabBar):
         self.drop_index = None
         self.press_tab = None             # the tab under a left press, followed through QTabBar's own moves
         self.dragging = None              # the tab out on a QDrag
+
+    def tabInserted(self, index):
+        super().tabInserted(index)
+        button = self.tabButton(index, self.close_side)
+        if button is not None:
+            button.setObjectName('tabCloseButton')
+            button.setFixedSize(32, 20)
+            button.setToolTip('')
+            button.setAccessibleName('탭 닫기')
+            button.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind in (QEvent.Type.Enter, QEvent.Type.ToolTip) and watched.objectName() == 'tabCloseButton':
+            # The tab label may already be showing its file path.
+            QToolTip.hideText()
+            if kind == QEvent.Type.ToolTip:
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
 
     def manager(self):
         return getattr(self.window(), 'manager', None)
@@ -199,8 +229,11 @@ class DocumentTabBar(QTabBar):
 
     def mouseMoveEvent(self, event):
         tab = self.press_tab
+        pos = event.position()
+        margin = QApplication.startDragDistance()
+        outside = tears_off(pos.y(), self.height()) or pos.x() < -margin or pos.x() > self.width() + margin
         if (tab is not None and self.dragging is None and event.buttons() & Qt.MouseButton.LeftButton
-                and self.manager() is not None and tears_off(event.position().y(), self.height())):
+                and self.manager() is not None and outside):
             self.press_tab = None
             # QTabBar ends its own sliding move on a release; give it one first.
             release = QMouseEvent(QEvent.Type.MouseButtonRelease, event.position(), event.globalPosition(),
@@ -276,6 +309,11 @@ class DocumentTabBar(QTabBar):
         right = menu.addAction('오른쪽 탭 닫기')
         menu.addSeparator()
         detach = menu.addAction('새 창으로 분리')
+        manager = self.manager()
+        destination = manager.return_destination(tab) if manager is not None else None
+        if destination is not None:
+            reattach = menu.addAction('원래 창으로 복귀')
+            reattach.triggered.connect(lambda: manager.move_tab(tab, *destination))
         copy = menu.addAction('경로 복사')
         others.setEnabled(self.count() > 1)
         right.setEnabled(index < self.count()-1)
@@ -471,7 +509,7 @@ class DocumentHost(QMainWindow):
         connection = self.title_connections.pop(tab, None)
         if connection is not None:
             tab.windowTitleChanged.disconnect(connection)
-        spinner = self.bar.tabButton(index, QTabBar.ButtonPosition.LeftSide)
+        spinner = self.bar.tabButton(index, self.bar.spinner_side)
         self.bar.removeTab(index)
         if spinner is not None:
             spinner.deleteLater()
@@ -516,11 +554,11 @@ class DocumentHost(QMainWindow):
         path = tab_path(tab)
         self.bar.setTabToolTip(index, str(Path(path).resolve()) if path else BLANK_TITLE)
         loading = getattr(tab, 'loading', None) is not None
-        spinner = self.bar.tabButton(index, QTabBar.ButtonPosition.LeftSide)
+        spinner = self.bar.tabButton(index, self.bar.spinner_side)
         if loading and not isinstance(spinner, TabSpinner):
-            self.bar.setTabButton(index, QTabBar.ButtonPosition.LeftSide, TabSpinner())
+            self.bar.setTabButton(index, self.bar.spinner_side, TabSpinner())
         elif not loading and spinner is not None:
-            self.bar.setTabButton(index, QTabBar.ButtonPosition.LeftSide, None)
+            self.bar.setTabButton(index, self.bar.spinner_side, None)
             spinner.deleteLater()
         if tab is self.current_tab():
             self.setWindowTitle(tab.windowTitle())
@@ -529,7 +567,7 @@ class DocumentHost(QMainWindow):
     def update_strip(self):
         tabs = self.tabs()
         lone_blank = (len(tabs) == 1 and not tabs[0].document.page_count
-                      and getattr(tabs[0], 'loading', None) is None)
+                      and getattr(tabs[0], 'loading', None) is None and tabs[0].detached_from is None)
         self.strip.setVisible(bool(tabs) and not lone_blank and not self.tab_fullscreen)
 
     # Requests from the strip.
@@ -587,15 +625,8 @@ class DocumentHost(QMainWindow):
         elif kind == QEvent.Type.ActivationChange and self.isActiveWindow():
             self.activated.emit(self)
 
-    # PDFs dropped on the window outside the tabs open as tabs at the end; a
-    # tab dragged from another XDF window joins this one at the end. A tab's
-    # MainWindow forwards tab drags here (see MainWindow.dragEnterEvent).
-    def foreign_tab(self, event):
-        tab = dragged_tab(event.mimeData(), event.source(), self.manager)
-        return tab if tab is not None and self.bar.index_of(tab) < 0 else None
-
     def dragEnterEvent(self, event):
-        if self.foreign_tab(event) is not None:
+        if dragged_tab(event.mimeData(), event.source(), self.manager) is not None:
             event.setDropAction(Qt.DropAction.MoveAction)
             event.accept()
         elif pdf_paths(event.mimeData()):
@@ -606,15 +637,29 @@ class DocumentHost(QMainWindow):
     def dragMoveEvent(self, event):
         self.dragEnterEvent(event)
 
+    def drop_tab(self, event, global_pos):
+        tab = dragged_tab(event.mimeData(), event.source(), self.manager)
+        if tab is None:
+            event.ignore()
+            return False
+        on_strip = self.strip.isVisible() and self.strip.rect().contains(self.strip.mapFromGlobal(global_pos))
+        if on_strip:
+            index = self.bar.insert_index(self.bar.mapFromGlobal(global_pos))
+            moved = self.manager.move_tab(tab, self, index)
+        elif self.bar.index_of(tab) >= 0:
+            moved = self.manager.detach_to_new_window(tab, global_pos) is not None
+        else:
+            moved = self.manager.move_tab(tab, self)
+        if moved:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.ignore()
+        return True
+
     def dropEvent(self, event):
-        tab = self.foreign_tab(event)
-        if tab is not None:
-            if self.manager.move_tab(tab, self, self.bar.count()):
-                event.setDropAction(Qt.DropAction.MoveAction)
-                event.accept()
-            else:
-                event.setDropAction(Qt.DropAction.IgnoreAction)
-                event.ignore()
+        if self.drop_tab(event, self.mapToGlobal(event.position().toPoint())):
             return
         paths = pdf_paths(event.mimeData())
         if paths:

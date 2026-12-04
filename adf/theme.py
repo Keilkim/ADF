@@ -2,6 +2,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from pathlib import Path
 import sys
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import QPushButton
 
 # Keep the signature vermilion for emphasis; use cool neutrals around it.
 from .brand import ACCENT
@@ -39,10 +40,37 @@ def apply_theme(app):
     app.setStyleSheet(STYLE)
 
 
+def button_icon(pixmap):
+    """Keep the glyph's alpha coverage when Qt asks for an enabled hover icon."""
+    active = QPixmap(pixmap)
+    painter = QPainter(active)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(active.rect(), QColor(ACCENT))
+    painter.end()
+    result = QIcon(pixmap)
+    result.addPixmap(active, QIcon.Mode.Active)
+    return result
+
+
+class IconPushButton(QPushButton):
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        if self.isEnabled() and not option.icon.isNull():
+            # QPushButton normally requests Active on keyboard focus. Use the
+            # pointer for the icon and leave the focus indicator to the style.
+            mode = QIcon.Mode.Active if self.underMouse() else QIcon.Mode.Normal
+            state = QIcon.State.On if self.isChecked() else QIcon.State.Off
+            option.icon = QIcon(option.icon.pixmap(option.iconSize, self.devicePixelRatioF(), mode, state))
+
+
 def icon(name, color='#525b6a'):
     if name == 'hwpx':
         root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
-        return QIcon(str(root / 'assets' / 'icons' / 'pdf-to-hwpx.svg'))
+        folder = root / 'assets' / 'icons'
+        result = QIcon(str(folder / 'pdf-to-hwpx.svg'))
+        for state in QIcon.State:
+            result.addFile(str(folder / 'pdf-to-hwpx-hover.svg'), mode=QIcon.Mode.Active, state=state)
+        return result
     pm = QPixmap(24, 24)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -92,6 +120,8 @@ def icon(name, color='#525b6a'):
         'number_remove': [(8,2,6,15),(14,2,12,15),(3,6,17,6),(2,11,16,11),(16,16,22,22),(22,16,16,22)],
         'left': [(15,5,8,12),(8,12,15,19)],
         'right': [(9,5,16,12),(16,12,9,19)],
+        'down': [(5,9,12,16),(12,16,19,9)],
+        'up': [(5,15,12,8),(12,8,19,15)],
         'search': [(15,15,21,21)],
         'doc': [(5,3,15,3),(15,3,20,8),(20,8,20,21),(20,21,5,21),(5,21,5,3),(15,3,15,8),(15,8,20,8),(8,12,16,12),(8,16,16,16)],
         'replace': [(4,7,20,7),(16,3,20,7),(20,7,16,11),(20,17,4,17),(8,13,4,17),(4,17,8,21)],
@@ -161,7 +191,7 @@ def icon(name, color='#525b6a'):
         p.drawPath(eye)
         p.drawEllipse(8, 14, 6, 6)
     p.end()
-    return QIcon(pm)
+    return button_icon(pm)
 
 
 STYLE = '''
@@ -176,14 +206,11 @@ QMenu::item:selected { background: @ACCENT_SOFT@; color: #303238; }
 QMenu::item:disabled { color: #a2a8b1; }
 QToolBar { background: #f8fafc; border: none; spacing: 4px; padding: 9px 15px; }
 QToolBar::separator { background: #dfe3e9; width: 1px; margin: 7px 10px; }
-QToolButton { border: 1px solid transparent; border-radius: 9px; padding: 6px 9px; background: transparent; }
-QToolButton:hover { background: #e8e8ea; }
+QToolButton { qproperty-autoRaise: true; border: 1px solid transparent; border-radius: 9px; padding: 6px 9px; background: transparent; }
 QToolButton:pressed, QToolButton:checked { background: @ACCENT_SELECTED@; color: @ACCENT_TEXT@; }
 QPushButton { background: #eeeeef; border: 1px solid transparent; border-radius: 9px; padding: 7px 15px; min-height: 18px; }
-QPushButton:hover { background: #e5e5e8; }
 QPushButton:pressed, QPushButton:checked { background: @ACCENT_SELECTED@; }
 QPushButton:default, QPushButton#primary { background: @ACCENT_HOVER@; color: white; font-weight: 600; }
-QPushButton#primary:hover, QPushButton:default:hover { background: @ACCENT_TEXT@; }
 QPushButton:disabled, QToolButton:disabled { color: #a1a8b4; background: transparent; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTextEdit, QPlainTextEdit { background: #eeeeef; border: none; border-radius: 9px; padding: 6px 8px; selection-background-color: @ACCENT_SELECTED@; selection-color: #303238; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus { background: #e2e2e5; border: none; }
@@ -203,7 +230,6 @@ QScrollBar::handle:horizontal { background: #bdc4cf; border-radius: 4px; min-wid
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QPushButton#updateButton { background: @ACCENT_HOVER@; color: white; border: none; border-radius: 9px; padding: 2px 12px; margin-left: 8px; font-size: 9pt; font-weight: 600; min-height: 16px; }
-QPushButton#updateButton:hover { background: @ACCENT_TEXT@; }
 QPushButton#updateButton:disabled { background: transparent; color: #707988; font-weight: 400; }
 QLabel#muted { color: #77808e; }
 QLabel#notice { background: rgba(40, 40, 44, 0.92); color: white; border-radius: 8px; padding: 7px 14px; font-size: 9pt; }
@@ -215,13 +241,7 @@ QLabel#recentHeading { font-size: 19pt; font-weight: 650; color: #222c3b; }
 QScrollArea#recentScroll, QScrollArea#recentScroll QWidget#qt_scrollarea_viewport { background: #e9edf3; }
 QToolButton#recentView { padding: 6px 10px; }
 QToolButton#recentView:focus { border-color: @ACCENT@; }
-QToolButton#recentEntry {
-    padding: 0; border-radius: 12px; background: #f8fafc; border: 1px solid #d9e0ea;
-}
-QToolButton#recentEntry:hover { border-color: #aeb9c9; background: #ffffff; }
-QToolButton#recentEntry:focus { border-color: @ACCENT@; }
-QToolButton#recentEntry:pressed { background: @ACCENT_SOFT@; }
-QLabel#recentPreview { background: #edf1f6; border-radius: 6px; }
+QToolButton#recentEntry { background: transparent; border: none; padding: 0; }
 QLabel#recentName { font-weight: 600; }
 QLabel#recentPath { font-size: 9pt; color: #5c687b; }
 QLabel#title { font-size: 27pt; font-weight: 650; color: #222c3b; }
@@ -237,7 +257,6 @@ QFrame#pageSidebarRail { background: #f1f5f9; border: none; }
 QToolButton#pageSidebarToggle {
     background: #e8e8ea; border: 1px solid transparent; border-radius: 10px; padding: 0;
 }
-QToolButton#pageSidebarToggle:hover { background: #dddddf; }
 QToolButton#pageSidebarToggle:pressed { background: #e0e1e4; }
 QWidget#fullscreenStage { background: #e9edf3; }
 QWidget#loadingSkeleton { background: #e9edf3; }
@@ -283,7 +302,6 @@ QScrollArea#numberSettingsScroll {
 QFrame#exportResult { background: #eaf4ed; border: 1px solid #cee1d4; border-radius: 7px; }
 QWidget#numberSettings { border: 1px solid #dfe3ea; border-radius: 10px; }
 QToolButton#numberPosition { background: #eeeeef; border: 1px solid transparent; border-radius: 9px; padding: 1px; }
-QToolButton#numberPosition:hover { background: #eeeeef; }
 QToolButton#numberPosition:checked { background: @ACCENT_SELECTED@; }
 QLabel#numberExample { background: #f0f0f2; color: #454950; border-radius: 7px; padding: 12px; font-size: 12pt; }
 /* Focus gets a ring; only checked/pressed buttons get the active fill. */
@@ -298,25 +316,26 @@ QDialog#compressionDialog QCheckBox::indicator:checked { background: @ACCENT_HOV
 QWidget#numberSettings QCheckBox::indicator { background: white; border: 1px solid #bfc1c6; border-radius: 4px; }
 QWidget#numberSettings QCheckBox::indicator:checked { background: @ACCENT_HOVER@; border-color: @ACCENT_HOVER@; image: url("ASSETS/check-white.svg"); }
 QComboBox::down-arrow { image: url("ASSETS/arrow-down.svg"); width: 12px; height: 8px; }
+QComboBox::down-arrow:enabled:hover { image: url("ASSETS/arrow-down-hover.svg"); }
 QSpinBox, QDoubleSpinBox { padding-right: 22px; }
 QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 22px; border: none; margin: 2px; }
 QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 22px; border: none; margin: 2px; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("ASSETS/arrow-up.svg"); width: 10px; height: 6px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("ASSETS/arrow-down.svg"); width: 10px; height: 6px; }
+QSpinBox::up-arrow:enabled:hover:!off, QDoubleSpinBox::up-arrow:enabled:hover:!off { image: url("ASSETS/arrow-up-hover.svg"); }
+QSpinBox::down-arrow:enabled:hover:!off, QDoubleSpinBox::down-arrow:enabled:hover:!off { image: url("ASSETS/arrow-down-hover.svg"); }
 QFrame#tabStrip { background: #e9edf3; border: none; }
 QTabBar#documentTabs { background: transparent; border: none; }
 QTabBar#documentTabs::tab {
     background: transparent; border: none; border-top-left-radius: 9px; border-top-right-radius: 9px;
     padding: 7px 8px 8px 12px; margin: 0 1px; min-height: 18px;
 }
-QTabBar#documentTabs::tab:hover { background: #dde2e9; }
 QTabBar#documentTabs::tab:selected { background: #f8fafc; font-weight: 600; }
-QTabBar#documentTabs::close-button { image: url("ASSETS/close.svg"); subcontrol-position: right; border-radius: 5px; margin: 0 0 0 4px; }
-QTabBar#documentTabs::close-button:hover { background: #d5dbe3; }
+QTabBar#documentTabs::close-button { image: url("ASSETS/close.svg"); background: transparent; padding: 2px 7px; }
+QTabBar#documentTabs::close-button:enabled:hover { image: url("ASSETS/close-hover.svg"); }
 QTabBar#documentTabs QToolButton { background: #e9edf3; border: none; border-radius: 6px; padding: 2px; }
-QTabBar#documentTabs QToolButton:hover { background: #dde2e9; }
+QTabBar#documentTabs QToolButton:enabled:hover { color: @ACCENT@; }
 QToolButton#newTabButton { border: none; border-radius: 8px; padding: 5px; margin: 0 0 2px 2px; }
-QToolButton#newTabButton:hover { background: #dde2e9; }
 '''.replace('ASSETS',_asset_dir)
 
 for _token, _color in {

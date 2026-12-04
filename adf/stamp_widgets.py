@@ -96,12 +96,11 @@ class StampDialog(QDialog):
 
 CARD_STYLE = '''
 QFrame#stampCard { background: #edeef0; border: none; border-radius: 8px; }
-QFrame#stampCard:hover { background: #e1e3e6; border: none; }
-QFrame#stampCard[selected="true"], QFrame#stampCard[selected="true"]:hover { background: #cfd2d6; border: none; }
+QFrame#stampCard[selected="true"] { background: #cfd2d6; border: none; }
 QToolButton#stampPreview, QToolButton#stampPreview:focus { background: transparent; border: none; padding: 4px; }
-QToolButton#stampPreview:hover, QToolButton#stampPreview:pressed { background: #dadddf; border: none; }
+QToolButton#stampPreview:pressed { background: #dadddf; border: none; }
 QToolButton#stampManage { background: transparent; border: none; padding: 4px 3px; font-size: 9pt; color: #42474e; }
-QToolButton#stampManage:hover, QToolButton#stampManage:focus { background: #bfc3c9; border: none; }
+QToolButton#stampManage:focus { background: #bfc3c9; border: none; }
 '''
 
 

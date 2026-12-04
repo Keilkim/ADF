@@ -21,7 +21,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog
 
 from .document import PdfDocument, merge_pdfs, split_pdf, compress_pdf, extract_pdf
 from . import __version__, pinch
-from .theme import apply_theme, icon
+from .theme import IconPushButton, apply_theme, icon
 from .brand import NAME, ACCENT_PDF
 from .viewer import PdfView, ThumbnailList, page_pixmap
 from .recent_widgets import HISTORY_KEY, RecentDocuments, remember_recent
@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         # A WindowManager makes this window a tab of a DocumentHost; the manager
         # then decides geometry, the first-run introduction and updates.
         self.manager = manager
+        self.detached_from = None
         self.close_without_saving = False
         self.floating_stamps_hidden = False
         self.view_unsettled = False
@@ -553,7 +554,7 @@ class MainWindow(QMainWindow):
         hint = QLabel('PDF 파일을 여기에 놓거나 열어주세요')
         hint.setObjectName('muted')
         layout.addWidget(hint, 0, Qt.AlignmentFlag.AlignHCenter)
-        button = QPushButton('PDF 열기')
+        button = IconPushButton('PDF 열기')
         button.setObjectName('primary')
         button.setIcon(icon('open'))
         button.setMinimumWidth(130)
@@ -3556,7 +3557,7 @@ class MainWindow(QMainWindow):
         if event.mimeData().hasFormat(TAB_MIME):
             host = self.tab_drag_host(event)
             if host is not None:
-                host.dropEvent(event)
+                host.drop_tab(event, self.mapToGlobal(event.position().toPoint()))
             else:
                 event.ignore()
             return

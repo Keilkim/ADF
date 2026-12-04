@@ -11,9 +11,9 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pymupdf
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QSettings, Qt, QTimer, QUrl, Signal, qInstallMessageHandler
-from PySide6.QtGui import QColor, QDropEvent
+from PySide6.QtGui import QColor, QDrag, QDragEnterEvent, QDragMoveEvent, QDropEvent, QHelpEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QRadioButton, QTabBar
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QRadioButton, QToolTip
 
 from adf.app import ADFApplication, MainWindow
 from adf.tabs import DocumentHost, TabSpinner
@@ -286,6 +286,35 @@ class TabTests(unittest.TestCase):
         self.assertEqual(self.host.tabs(), [first])
         menu.deleteLater()
 
+    def test_close_button_has_an_inset_glyph_and_no_tooltip_after_reordering(self):
+        first, second = self.open('alpha', 'bravo', origin=self.home)
+        bar = self.host.bar
+        close = bar.tabButton(0, bar.close_side)
+        self.assertEqual(close.accessibleName(), '탭 닫기')
+        self.assertEqual(close.toolTip(), '')
+        center = close.geometry().center().x()
+        self.assertGreaterEqual(min(center - bar.tabRect(0).left(), bar.tabRect(0).right() - center), 15)
+        QTest.mouseMove(self.host.new_button)
+        normal = close.grab().toImage()
+        label_pos = bar.tabRect(0).center()
+        QTest.mouseMove(bar, label_pos)
+        QApplication.sendEvent(bar, QHelpEvent(QEvent.Type.ToolTip, label_pos, bar.mapToGlobal(label_pos)))
+        self.assertEqual(QToolTip.text(), self.paths['alpha'])
+        QTest.mouseMove(close)
+        hovered = close.grab().toImage()
+        self.assertNotEqual(normal, hovered)
+        self.assertEqual(normal.pixelColor(4, 5), hovered.pixelColor(4, 5))
+        pos = close.rect().center()
+        QApplication.sendEvent(close, QHelpEvent(QEvent.Type.ToolTip, pos, close.mapToGlobal(pos)))
+        deadline = time.monotonic() + 1
+        while QToolTip.isVisible():
+            self.assertLess(time.monotonic(), deadline, 'the tab tooltip should close over the button')
+            QTest.qWait(20)
+        self.assertEqual(bar.tabToolTip(0), self.paths['alpha'])
+        bar.moveTab(0, 1)
+        QTest.mouseClick(close, Qt.MouseButton.LeftButton)
+        self.assertEqual(self.host.tabs(), [second])
+
     def test_floating_stamp_library_follows_its_tab(self):
         first, second = self.open('alpha', 'bravo', origin=self.home)
         self.host.set_current(first)
@@ -387,7 +416,7 @@ class TabTests(unittest.TestCase):
         self.assertEqual(len(tabs), 2)
         self.assertTrue(all(tab.loading is not None for tab in tabs))
         for tab in tabs:
-            self.assertIsInstance(self.host.bar.tabButton(self.host.bar.index_of(tab), QTabBar.ButtonPosition.LeftSide),
+            self.assertIsInstance(self.host.bar.tabButton(self.host.bar.index_of(tab), self.host.bar.spinner_side),
                                   TabSpinner)
         self.host.set_current(ready)
         fired = []
@@ -400,7 +429,7 @@ class TabTests(unittest.TestCase):
         self.wait_loaded(tabs)
         self.assertEqual([tab.document.page_count for tab in tabs], [40, 40])
         for tab in tabs:
-            self.assertIsNone(self.host.bar.tabButton(self.host.bar.index_of(tab), QTabBar.ButtonPosition.LeftSide))
+            self.assertIsNone(self.host.bar.tabButton(self.host.bar.index_of(tab), self.host.bar.spinner_side))
         self.assertEqual(ready.document.doc[0].rotation, 90)
 
     def test_canceling_a_load_in_a_fresh_tab_removes_it(self):
@@ -909,13 +938,58 @@ class TabTests(unittest.TestCase):
             first.dropEvent(drop)
             self.assertTrue(drop.isAccepted())
         self.assertEqual(self.host.tabs(), [first, second])
-        # Over its own window's document it stays put (the drag shows it again).
-        own = tab_mime(second)
-        with patch.object(QDropEvent, 'source', return_value=self.host.bar):
-            enter = QDragMoveEvent(QPoint(30, 30), Qt.DropAction.MoveAction, own,
-                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-            first.dragMoveEvent(enter)
-            self.assertFalse(enter.isAccepted())
+    def test_drag_out_over_the_document_and_back_onto_the_original_strip(self):
+        first, second, third = self.open('alpha', 'bravo', 'charlie', origin=self.home)
+
+        def drop_at(host, pos):
+            # Send native-window events through Qt's child hit testing. The
+            # platform loop is the only replacement, and supplies no QObject source.
+            def exec_(drag, actions):
+                for kind in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
+                    event = kind(pos if kind is not QDropEvent else pos.toPointF(), actions, drag.mimeData(),
+                                 Qt.MouseButton.LeftButton if kind is not QDropEvent else Qt.MouseButton.NoButton,
+                                 Qt.KeyboardModifier.NoModifier)
+                    QApplication.sendEvent(host.windowHandle(), event)
+                    self.assertTrue(event.isAccepted())
+                return event.dropAction()
+            return exec_
+
+        self.host.set_current(second)
+        self.host.showMaximized()
+        self.app.processEvents()
+        bar = self.host.bar
+        start = bar.tabRect(1).center()
+        pos = second.view.viewport().mapTo(self.host, second.view.viewport().rect().center())
+        with patch.object(QDrag, 'exec', drop_at(self.host, pos)):
+            QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(bar, start + QPoint(0, bar.height() + 60))
+            QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=start)
+        detached = self.manager.host_of(second)
+        self.assertIsNot(detached, self.host)
+        self.assertEqual(self.host.tabs(), [first, third])
+        pos = bar.mapTo(self.host, bar.tabRect(1).topLeft() + QPoint(3, 8))
+        with patch.object(QDrag, 'exec', drop_at(self.host, pos)):
+            lone = detached.bar
+            start = lone.tabRect(0).center()
+            QTest.mousePress(lone, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(lone, QPoint(lone.width() + 40, start.y()))
+            QTest.mouseRelease(lone, Qt.MouseButton.LeftButton, pos=start)
+        self.assertEqual(self.host.tabs(), [first, second, third])
+        self.assertIs(self.host.current_tab(), second)
+        QTest.qWait(10)
+        self.assertNotIn(detached, self.manager.hosts)
+
+    def test_detached_blank_tab_can_return_from_its_menu(self):
+        first, third = self.open('alpha', 'charlie', origin=self.home)
+        blank = self.manager.new_tab(self.host, 1)
+        detach = self.host.bar.context_menu(1)
+        next(action for action in detach.actions() if action.text() == '새 창으로 분리').trigger()
+        detached = self.manager.host_of(blank)
+        self.assertTrue(detached.strip.isVisible())
+        menu = detached.bar.context_menu(0)
+        next(action for action in menu.actions() if action.text() == '원래 창으로 복귀').trigger()
+        self.assertEqual(self.host.tabs(), [first, blank, third])
+        self.assertIsNone(self.manager.return_destination(blank))
 
     def test_standalone_window_is_unchanged(self):
         window = MainWindow(smoke=True)

@@ -3,10 +3,11 @@
 import re
 
 from PySide6.QtCore import Qt, QRectF, QSize, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QLineEdit, QPushButton,
                               QToolButton, QColorDialog, QComboBox, QSizePolicy)
 
+from .theme import button_icon
 
 POSITIONS = [(f'{v}-{h}', f'{vt} {ht}')
              for v, vt in [('top', '상단'), ('bottom', '하단')]
@@ -25,7 +26,7 @@ def position_icon(position):
     y = 4 if vertical == 'top' else 17
     painter.fillRect(QRectF(x, y, 4, 3), QColor('#62656b'))
     painter.end()
-    return QIcon(image)
+    return button_icon(image)
 
 
 class NumberingPreview(QWidget):

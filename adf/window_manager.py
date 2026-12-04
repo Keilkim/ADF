@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+import weakref
 
 from PySide6.QtCore import QObject, QPoint, QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
@@ -553,6 +554,7 @@ class WindowManager(QObject):
         if not tab.prepare_for_move():
             return False
         source.take_tab(tab)
+        tab.detached_from = None
         host.add_tab(tab, index, activate=True)
         self.settle_moved(tab, host)
         if not source.tabs():
@@ -605,6 +607,14 @@ class WindowManager(QObject):
             top_left = QPoint(x, y)
         host.move(top_left)
 
+    def return_destination(self, tab):
+        origin = tab.detached_from
+        if origin is not None:
+            host = origin[0]()
+            if host in self.hosts:
+                return host, origin[1]
+        return None
+
     def detach_to_new_window(self, tab, global_pos=None):
         """Give `tab` a window of its own, the size of the one it leaves; return that window.
 
@@ -625,6 +635,7 @@ class WindowManager(QObject):
         rect = source.normalGeometry() if source.isMaximized() or source.isFullScreen() else source.geometry()
         host = self.new_host()
         host.resize(rect.size())
+        tab.detached_from = (weakref.ref(source), source.bar.index_of(tab))
         source.take_tab(tab)
         host.add_tab(tab)
         # Shown first, then moved, so a screen with another scale places it right.

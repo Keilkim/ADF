@@ -8,14 +8,16 @@ from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .theme import icon
-from .viewer import page_pixmap
+from .theme import ACCENT, icon
+from .viewer import page_raster
 
 HISTORY_KEY = 'recent'
 VIEW_KEY = 'home/recent_view'
 HISTORY_LIMIT = 48
 VISIBLE_RECENT = 8
-PREVIEW_SIZE = QSize(190, 128)
+GALLERY_COLUMNS = 4
+PREVIEW_SIDE = 160
+GALLERY_GAP = 12
 
 
 def recent_paths(settings):
@@ -41,8 +43,17 @@ def first_page_preview(path):
             if not document.is_pdf or document.is_encrypted or not document.page_count:
                 return None
             page = document[0]
-            scale = min(PREVIEW_SIZE.width() / page.rect.width, PREVIEW_SIZE.height() / page.rect.height)
-            preview = page_pixmap(page, scale * 2)
+            bounds = page.rect
+            side = min(bounds.width, bounds.height)
+            if side <= 0:
+                return None
+            # Keep the top of portrait pages and the center of landscape pages.
+            left = bounds.x0 + (bounds.width - side) / 2
+            clip = pymupdf.Rect(left, bounds.y0, left + side, bounds.y0 + side)
+            pixels = PREVIEW_SIDE * 2
+            preview, _ = page_raster(page, pixels / side, clip)
+            preview = preview.scaled(pixels, pixels, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
             preview.setDevicePixelRatio(2)
             return preview
     except (OSError, RuntimeError, ValueError, ZeroDivisionError):
@@ -77,22 +88,31 @@ class RecentEntry(QToolButton):
         self.setAccessibleDescription(str(source.parent))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
         self.preview = QLabel()
         self.preview.setObjectName('recentPreview')
-        self.preview.setFixedHeight(148)
+        self.preview.setFixedSize(PREVIEW_SIDE, PREVIEW_SIDE)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.preview.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.placeholder = icon('doc', '#728097').pixmap(24, 24)
         self.preview.setPixmap(self.placeholder)
-        self.preview.setVisible(gallery)
         layout.addWidget(self.preview)
-        layout.addWidget(ElidedLabel(source.name, 'recentName'))
+        self.filename = ElidedLabel(source.name, 'recentName')
+        layout.addWidget(self.filename)
         layout.addWidget(ElidedLabel(str(source.parent), 'recentPath'))
+        self.set_gallery(gallery)
+
+    def set_gallery(self, gallery):
+        self.preview.setVisible(gallery)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed if gallery else QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Fixed)
+
+    def update_filename(self, hovered):
+        color = f'color: {ACCENT};' if hovered and self.isEnabled() else ''
+        focus = 'text-decoration: underline;' if self.hasFocus() else ''
+        self.filename.setStyleSheet(color + focus)
 
     def sizeHint(self):
         layout = self.layout()
@@ -137,14 +157,15 @@ class RecentDocuments(QStackedWidget):
         self.settings = settings
         self.paths = []
         self.entries = {}
+        self.hovered_entry = None
         self.gallery = True
         self.setObjectName('emptyWorkspace')
         self.empty = empty
         self.addWidget(empty)
         self.recent = QWidget()
         layout = QVBoxLayout(self.recent)
-        layout.setContentsMargins(36, 28, 36, 0)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, 18, 24, 0)
+        layout.setSpacing(10)
 
         header = QHBoxLayout()
         title = QLabel('최근 문서')
@@ -180,7 +201,7 @@ class RecentDocuments(QStackedWidget):
         content_layout.setContentsMargins(0, 0, 0, 24)
         content_layout.setSpacing(16)
         self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(16)
+        self.grid.setHorizontalSpacing(GALLERY_GAP)
         content_layout.addLayout(self.grid)
         content_layout.addStretch(1)
         self.scroll.setWidget(self.content)
@@ -235,9 +256,11 @@ class RecentDocuments(QStackedWidget):
             entry = old.pop(path, None)
             if entry is None:
                 entry = RecentEntry(path, self.gallery, self.content)
+                entry.installEventFilter(self)
                 entry.clicked.connect(lambda _checked, path=path: self.openRequested.emit(path))
                 entry.show()
-            entry.preview.setVisible(self.gallery)
+            else:
+                entry.set_gallery(self.gallery)
             if not self.gallery:
                 entry.release_preview()
             self.entries[path] = entry
@@ -250,23 +273,36 @@ class RecentDocuments(QStackedWidget):
             QWidget.setTabOrder(previous, following)
 
     def eventFilter(self, watched, event):
-        if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
+        kind = event.type()
+        if kind == QEvent.Type.Resize and watched is self.scroll.viewport():
             width = event.size().width()
             if self.column_count(width) != self.columns:
                 self.reflow(width)
             self.queue_previews()
+        elif isinstance(watched, RecentEntry):
+            if kind == QEvent.Type.Enter:
+                if self.hovered_entry is not None and self.hovered_entry is not watched:
+                    self.hovered_entry.update_filename(False)
+                self.hovered_entry = watched
+            elif kind in (QEvent.Type.Leave, QEvent.Type.Hide) and self.hovered_entry is watched:
+                self.hovered_entry = None
+            if kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.EnabledChange,
+                        QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+                watched.update_filename(watched is self.hovered_entry)
         return super().eventFilter(watched, event)
 
     def column_count(self, width):
-        return max(1, min(4, (width + 16) // 224)) if self.gallery else 1
+        if not self.gallery:
+            return 1
+        return max(1, min(GALLERY_COLUMNS, (width + GALLERY_GAP) // (PREVIEW_SIDE + GALLERY_GAP)))
 
     def reflow(self, width):
         while self.grid.count():
             self.grid.takeAt(0)
         self.columns = self.column_count(width)
-        self.grid.setVerticalSpacing(16 if self.gallery else 7)
-        for column in range(4):
-            self.grid.setColumnStretch(column, int(column < self.columns))
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+                               if self.gallery else Qt.AlignmentFlag.AlignTop)
+        self.grid.setVerticalSpacing(GALLERY_GAP if self.gallery else 7)
         for index, entry in enumerate(self.entries.values()):
             row, column = divmod(index, self.columns)
             self.grid.addWidget(entry, row, column)

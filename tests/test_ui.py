@@ -1640,6 +1640,36 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(self.window.view.mode, 'single')
         self.assertEqual([mode for mode, button in self.window.view_buttons.items() if button.isChecked()], ['single'])
 
+    def test_only_enabled_reader_icons_change_on_hover(self):
+        from adf.brand import ACCENT
+        from PySide6.QtGui import QColor
+
+        self.window.set_view_mode('continuous')
+        single = self.window.view_buttons['single']
+        # Put the footer on the virtual screen even at large display scales.
+        offset = self.window.screen().availableGeometry().center() - single.mapToGlobal(single.rect().center())
+        self.window.move(self.window.pos() + offset)
+        self.app.processEvents()
+        accent_rgb = QColor(ACCENT).getRgb()[:3]
+        for button in (self.window.view_buttons['single'], self.window.view_buttons['continuous'],
+                       self.window.direction_buttons[False]):
+            QTest.mouseMove(self.window.view_buttons['spread'])
+            normal = button.grab().toImage()
+            QTest.mouseMove(button)
+            hovered = button.grab().toImage()
+            if not button.isEnabled():
+                self.assertEqual(normal, hovered)
+                continue
+            size = hovered.devicePixelRatio()
+            self.assertEqual(hovered.pixelColor(hovered.width() // 2, round(3 * size)),
+                             normal.pixelColor(normal.width() // 2, round(3 * size)))
+            changed_colors = [hovered.pixelColor(x, y)
+                              for y in range(hovered.height()) for x in range(hovered.width())
+                              if hovered.pixel(x, y) != normal.pixel(x, y)]
+            # Thin strokes blend with the checked button's existing fill.
+            self.assertTrue(any(max(abs(a - b) for a, b in zip(color.getRgb(), accent_rgb)) < 35
+                                for color in changed_colors))
+
     def test_page_bar_holds_view_options_and_there_is_no_status_bar(self):
         from PySide6.QtWidgets import QStatusBar
         window = self.window

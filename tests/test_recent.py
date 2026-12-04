@@ -6,11 +6,12 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pymupdf
 import pytest
-from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton
 
-from adf.recent_widgets import HISTORY_KEY, VIEW_KEY
+from adf.recent_widgets import GALLERY_GAP, HISTORY_KEY, PREVIEW_SIDE, VIEW_KEY
+from adf.theme import ACCENT, apply_theme
 from adf.window_manager import WindowManager
 
 
@@ -110,3 +111,44 @@ def test_last_document_returns_home_and_clearing_updates_every_home(workspace, t
     assert home.currentWidget() is home.empty
     assert other_home.currentWidget() is other_home.empty
     assert settings.value(VIEW_KEY) == 'list'
+
+
+def test_eight_square_previews_stay_in_four_columns_and_only_the_hovered_name_changes(workspace, tmp_path):
+    _, host, tab, settings = workspace
+    apply_theme(QApplication.instance())
+    paths = [make_pdf(tmp_path / f'document {i}.pdf') for i in range(8)]
+    settings.setValue(HISTORY_KEY, paths)
+    host.show()
+    home = tab.empty_workspace
+    wait_for(lambda: paths[0] in home.entries and not any(e.preview_pending for e in home.entries.values()))
+    entries = list(home.entries.values())
+    for width in (1020, 1920):
+        host.resize(width, 760)
+        QApplication.processEvents()
+        for index, entry in enumerate(entries):
+            row, col = divmod(index, 4)
+            assert home.grid.itemAtPosition(row, col).widget() is entry
+            assert entry.x() == col * (PREVIEW_SIDE + GALLERY_GAP)
+            assert entry.width() == PREVIEW_SIDE
+            assert entry.preview.size() == QSize(PREVIEW_SIDE, PREVIEW_SIDE)
+            assert entry.preview.pixmap().deviceIndependentSize().toSize() == entry.preview.size()
+
+    target = entries[0]
+    heading = home.findChild(QLabel, 'recentHeading')
+    QTest.mouseMove(heading)
+    normal = target.grab().toImage()
+    QTest.mouseMove(target, target.preview.rect().center())
+    hovered = target.grab().toImage()
+    assert target.filename.palette().color(target.filename.foregroundRole()).name() == ACCENT
+    assert entries[1].filename.palette().color(entries[1].filename.foregroundRole()).name() != ACCENT
+    assert hovered != normal
+    # Compare in device pixels so the check also covers high-DPI windows.
+    filename_top = round(target.filename.y() * hovered.devicePixelRatio())
+    filename_end = round((target.filename.y() + target.filename.height()) * hovered.devicePixelRatio())
+    assert hovered.copy(0, 0, hovered.width(), filename_top) == normal.copy(0, 0, normal.width(), filename_top)
+    assert hovered.copy(0, filename_end, -1, -1) == normal.copy(0, filename_end, -1, -1)
+    target.setEnabled(False)
+    assert target.filename.palette().color(target.filename.foregroundRole()).name() != ACCENT
+    target.setEnabled(True)
+    QTest.mouseMove(heading)
+    assert target.grab().toImage() == normal

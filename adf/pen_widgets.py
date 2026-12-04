@@ -3,7 +3,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame,
     QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
+    QSizePolicy, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget)
 
 from .ink import KINDS
 from .theme import ACCENT, ACCENT_HOVER, ACCENT_TEXT, ACCENT_SELECTED
@@ -175,12 +175,22 @@ class ToolOptionsButton(QToolButton):
         self.options.setIconSize(QSize(10, 10))
         self.options.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.options.clicked.connect(self.optionsRequested.emit)
+        self.options.installEventFilter(self)
         self.setStyleSheet('''
             QToolButton#drawingTool { padding-right: 19px; }
             QToolButton#drawingToolOptions { border: 1px solid transparent; border-radius: 5px; padding: 0; background: transparent; }
-            QToolButton#drawingToolOptions:hover { background: #c8c8cc; }
             QToolButton#drawingToolOptions:focus { border-color: @ACCENT@; }
         '''.replace('@ACCENT@',ACCENT))
+
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        if option.state & QStyle.StateFlag.State_MouseOver and self.options.underMouse():
+            option.state &= ~QStyle.StateFlag.State_MouseOver
+
+    def eventFilter(self, watched, event):
+        if watched is self.options and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self.update()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -294,7 +304,6 @@ class PenMenu(QWidget):
             QLabel#penHint { color: #77787c; font-size: 9pt; }
             QFrame#penSegments { background: #eeeeef; border: none; border-radius: 13px; }
             QToolButton { border: 1px solid transparent; border-radius: 10px; padding: 3px; color: #444548; }
-            QToolButton:hover { background: #e8e8ea; }
             QToolButton:checked, QToolButton:pressed { background: @ACCENT_SELECTED@; color: @ACCENT_TEXT@; }
             QToolButton:focus { border-color: @ACCENT@; }
             QComboBox, QLineEdit { background: #eeeeef; border: none; border-radius: 8px; padding: 5px 8px; }

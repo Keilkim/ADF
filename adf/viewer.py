@@ -2023,11 +2023,11 @@ class ThumbnailList(QListWidget):
         self.page_drop_handler = None
         self.insert_button = QToolButton(self.viewport())
         from .theme import icon
-        self.insert_button.setIcon(icon('plus', ACCENT))
+        self.insert_button.setIcon(icon('plus'))
         self.insert_button.setToolTip('페이지 추가')
         self.insert_button.setAccessibleName('이 위치에 페이지 추가')
         self.insert_button.setFixedSize(30, 30)
-        self.insert_button.setStyleSheet('QToolButton { background: white; border: 1px solid #bfc1c6; border-radius: 15px; padding: 3px; } QToolButton:hover { background: #e0e1e4; }')
+        self.insert_button.setStyleSheet('QToolButton { background: white; border: 1px solid #bfc1c6; border-radius: 15px; padding: 3px; }')
         self.insert_button.hide()
         self.insert_button.clicked.connect(self.request_insertion)
         self.document = None
