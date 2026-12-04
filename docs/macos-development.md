@@ -23,6 +23,16 @@ gh workflow run macos-release.yml --repo Keilkim/ADF --ref main -f tag=v0.3.49
 
 같은 버전의 Mac 수정이 공개 태그 이후 `main`에 반영됐다면 워크플로의 `source_sha`에 전체 커밋 SHA를 입력합니다. 실행기는 공개 태그를 포함하고 앱 버전이 일치하는 `main` 커밋을 빌드합니다. Mac 대응 소스와 검증 기록은 그 빌드 커밋을 기준으로 작성합니다.
 
+서명용 Mac에서 0.3.50의 자격 증명 등록과 배포 시작을 함께 하려면 최신 소스를 받은 뒤, 검토한 전체 커밋 SHA와 인증서 파일 경로를 지정합니다.
+
+```bash
+git pull --ff-only origin main
+bash scripts/configure-macos-signing.sh --release v0.3.50 \
+  --source-sha "$(git rev-parse HEAD)" "/경로/XDF-Developer-ID.p12" "/경로/AuthKey_KEYID.p8"
+```
+
+GitHub Actions에서 서명·공증과 배포가 완료되면 [v0.3.50 릴리스](https://github.com/Keilkim/ADF/releases/tag/v0.3.50)에 `ADF-0.3.50-macOS.dmg`와 `SHA256SUMS-0.3.50-macOS.txt`가 게시됩니다. 업데이트 자동 확인을 켜 둔 이전 Mac 앱은 이 파일을 확인해 새 버전을 안내합니다.
+
 2026-09-10 기준 인수인계입니다. Apple Silicon(arm64) Mac의 macOS 26.3.1에서 소스 검사, 앱 번들·DMG 빌드, 패키지 정적 검사와 설치 앱 검사를 수행했습니다. 결과와 남은 항목은 [현재 검증과 배포 상태](#현재-검증과-배포-상태)에 있습니다. 현재 공개된 0.3.24 설치 파일은 Windows용입니다.
 
 ## 지원 범위

@@ -4,10 +4,16 @@ set -euo pipefail
 repo=Keilkim/ADF
 environment=macos-signing
 release_tag=
+source_sha=
 if [[ ${1:-} == --release ]]; then
   release_tag=${2:?A release tag is required after --release}
   [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '버전 태그를 확인하세요.' >&2; exit 1; }
   shift 2
+  if [[ ${1:-} == --source-sha ]]; then
+    source_sha=${2:?A full commit SHA is required after --source-sha}
+    [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || { echo '전체 커밋 SHA를 확인하세요.' >&2; exit 1; }
+    shift 2
+  fi
 fi
 gh auth status --hostname github.com >/dev/null
 gh api "repos/$repo/environments/$environment" --silent
@@ -41,7 +47,7 @@ printf '%s\n' 'macos-signing 환경에 서명 및 공증 자격 증명 5개를 �
 if [[ -n "$release_tag" ]]; then
   draft=$(gh release view "$release_tag" --repo "$repo" --json isDraft --jq .isDraft)
   if [[ "$draft" == false ]]; then
-    gh workflow run macos-release.yml --repo "$repo" --ref main -f "tag=$release_tag"
+    gh workflow run macos-release.yml --repo "$repo" --ref main -f "tag=$release_tag" -f "source_sha=$source_sha"
   else
     printf '%s\n' "$release_tag 공개 후 Mac 서명 워크플로를 실행할 수 있습니다."
   fi
