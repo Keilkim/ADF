@@ -13,7 +13,7 @@ git pull --ff-only origin main
 bash scripts/configure-macos-signing.sh "/경로/XDF-Developer-ID.p12" "/경로/AuthKey_KEYID.p8"
 ```
 
-공개된 버전 태그가 있으면 GitHub의 **Actions → Sign and publish macOS release**에서 그 태그를 지정합니다. 아래 명령으로도 실행할 수 있습니다.
+인증서를 등록하면서 공개된 버전의 Mac 배포까지 시작하려면 `bash scripts/configure-macos-signing.sh --release v0.3.49`를 실행합니다. 이미 등록했다면 GitHub의 **Actions → Sign and publish macOS release**에서 공개 태그를 지정하거나 아래 명령을 실행합니다.
 
 ```bash
 gh workflow run macos-release.yml --repo Keilkim/ADF --ref main -f tag=v0.3.49
