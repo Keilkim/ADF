@@ -179,8 +179,8 @@ class ToolOptionsButton(QToolButton):
         self.setStyleSheet('''
             QToolButton#drawingTool { padding-right: 19px; }
             QToolButton#drawingToolOptions { border: 1px solid transparent; border-radius: 5px; padding: 0; background: transparent; }
-            QToolButton#drawingToolOptions:focus { border-color: @ACCENT@; }
-        '''.replace('@ACCENT@',ACCENT))
+            QToolButton#drawingToolOptions:focus { border-color: palette(shadow); }
+        ''')
 
     def initStyleOption(self, option):
         super().initStyleOption(option)
@@ -305,7 +305,7 @@ class PenMenu(QWidget):
             QFrame#penSegments { background: #eeeeef; border: none; border-radius: 13px; }
             QToolButton { border: 1px solid transparent; border-radius: 10px; padding: 3px; color: #444548; }
             QToolButton:checked, QToolButton:pressed { background: @ACCENT_SELECTED@; color: @ACCENT_TEXT@; }
-            QToolButton:focus { border-color: @ACCENT@; }
+            QToolButton:focus { border-color: palette(shadow); }
             QComboBox, QLineEdit { background: #eeeeef; border: none; border-radius: 8px; padding: 5px 8px; }
             QComboBox:focus, QLineEdit:focus { background: #e2e2e5; border: none; }
             QComboBox QAbstractItemView { background: #fafafa; border: none; outline: none; padding: 6px; selection-background-color: @ACCENT_SELECTED@; }

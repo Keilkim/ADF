@@ -39,7 +39,7 @@ def main():
     QTest.mouseMove = staticmethod(move_pointer)
     try:
         return pytest.main(['-q', 'tests/test_recent.py', 'tests/test_tabs.py', 'tests/test_ui.py',
-                            '-k', 'eight_square_previews or close_button_has_an_inset or only_enabled_reader_icons '
+                            '-k', 'gallery_fills_five_columns or close_button_has_an_inset or only_enabled_reader_icons '
                                   'or drag_out_over_the_document or detached_blank_tab_can_return',
                             '--junitxml=.tools/verification/cocoa-workspace.xml'])
     finally:

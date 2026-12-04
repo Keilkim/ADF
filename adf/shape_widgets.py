@@ -73,7 +73,8 @@ class ColorValueButton(QToolButton):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(ACCENT if self.hasFocus() else '#d9dee7'),1))
+        border = self.palette().shadow().color() if self.hasFocus() else QColor('#d9dee7')
+        painter.setPen(QPen(border,1))
         painter.setBrush(QColor('#f6f7fa'))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),7,7)
         color_icon(self.color.name() if self.color is not None else None).paint(painter,6,4,24,24)
@@ -179,7 +180,7 @@ class ShapeColorMenu(QWidget):
             QFrame#shapeColorPanel { background: white; border: 1px solid #d9dee7; border-radius: 12px; }
             QLabel { border: none; background: transparent; }
             QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
-            QToolButton:focus { border-color: @ACCENT@; }
+            QToolButton:focus { border-color: palette(shadow); }
             QToolButton#shapeSwatch { padding: 0; border-radius: 4px; }
             QToolButton#shapeSwatch:checked { border-color: #697587; }
             QToolButton#shapePresetToggle { background: transparent; color: #7b8798; padding: 1px 0;
@@ -313,7 +314,7 @@ class ShapeProperties(QFrame):
             QLabel { background: transparent; border: none; }
             QToolButton { padding: 2px; border: 1px solid transparent; border-radius: 7px; }
             QToolButton:checked { background: #f7e3e6; border-color: #dfa29e; }
-            QToolButton:focus { border-color: '''+ACCENT+'''; }
+            QToolButton:focus { border-color: palette(shadow); }
             QDoubleSpinBox { padding: 4px 18px 4px 7px; }
         ''')
         shadow = QGraphicsDropShadowEffect(self)

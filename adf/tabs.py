@@ -539,9 +539,8 @@ class DocumentHost(QMainWindow):
         self.stack.setCurrentWidget(tab)
         tab.set_tab_active(True)
         self.setWindowTitle(tab.windowTitle())
-        if self.isVisible():
-            focus = tab.view if tab.document.page_count else tab
-            focus.setFocus(Qt.FocusReason.TabFocusReason)
+        focus = tab.view if tab.document.page_count else tab
+        focus.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def refresh_tab(self, tab):
         index = self.bar.index_of(tab)

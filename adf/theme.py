@@ -239,9 +239,10 @@ QWidget#emptyWorkspace, QWidget#recentContent { background: #e9edf3; }
 QLabel#emptyTitle { font-size: 13pt; font-weight: 600; color: #667180; }
 QLabel#recentHeading { font-size: 19pt; font-weight: 650; color: #222c3b; }
 QScrollArea#recentScroll, QScrollArea#recentScroll QWidget#qt_scrollarea_viewport { background: #e9edf3; }
-QToolButton#recentView { padding: 6px 10px; }
-QToolButton#recentView:focus { border-color: @ACCENT@; }
+QToolButton#recentView { padding: 6px 10px; border: 1px solid transparent; background: transparent; color: #28313e; }
+QToolButton#recentView:focus { text-decoration: underline; }
 QToolButton#recentEntry { background: transparent; border: none; padding: 0; }
+QWidget#recentPreview { background: #e3e7ed; }
 QLabel#recentName { font-weight: 600; }
 QLabel#recentPath { font-size: 9pt; color: #5c687b; }
 QLabel#title { font-size: 27pt; font-weight: 650; color: #222c3b; }
@@ -277,6 +278,8 @@ QToolBar#readerToolbar { padding: 5px 14px; background: #f8fafc; }
 QToolBar#pdfTools { padding: 5px 14px; background: #f1f5f9; border: none; }
 QFrame#unifiedToolbar { background: #f8fafc; border: none; }
 QFrame#unifiedToolbar QToolButton { font-size: 9pt; padding: 5px 7px; }
+QFrame#unifiedToolbar QToolButton:focus { border-color: transparent; }
+QFrame#unifiedToolbar QToolButton:focus:!checked:!pressed { background: #e9edf3; }
 QFrame#unifiedToolbar QComboBox { font-size: 9pt; padding-top: 5px; padding-bottom: 5px; }
 QFrame#toolbarSeparator { color: #dfe3e9; max-width: 1px; margin: 6px; }
 QFrame#toolbarDivider { color: #e6e8ec; max-width: 1px; margin: 9px 4px; }
@@ -304,9 +307,9 @@ QWidget#numberSettings { border: 1px solid #dfe3ea; border-radius: 10px; }
 QToolButton#numberPosition { background: #eeeeef; border: 1px solid transparent; border-radius: 9px; padding: 1px; }
 QToolButton#numberPosition:checked { background: @ACCENT_SELECTED@; }
 QLabel#numberExample { background: #f0f0f2; color: #454950; border-radius: 7px; padding: 12px; font-size: 12pt; }
-/* Focus gets a ring; only checked/pressed buttons get the active fill. */
+/* Keep keyboard focus distinct from the accent used for active tools. */
 QPushButton:focus, QToolButton:focus,
-QToolButton#pageSidebarToggle:focus, QToolButton#numberPosition:focus { border-color: @ACCENT@; }
+QToolButton#pageSidebarToggle:focus, QToolButton#numberPosition:focus { border-color: palette(shadow); }
 '''
 
 _asset_dir = (Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent)) / 'assets').as_posix()
@@ -335,7 +338,7 @@ QTabBar#documentTabs::close-button { image: url("ASSETS/close.svg"); background:
 QTabBar#documentTabs::close-button:enabled:hover { image: url("ASSETS/close-hover.svg"); }
 QTabBar#documentTabs QToolButton { background: #e9edf3; border: none; border-radius: 6px; padding: 2px; }
 QTabBar#documentTabs QToolButton:enabled:hover { color: @ACCENT@; }
-QToolButton#newTabButton { border: none; border-radius: 8px; padding: 5px; margin: 0 0 2px 2px; }
+QToolButton#newTabButton { border: none; border-radius: 8px; padding: 5px; margin: 2px 0 0 2px; }
 '''.replace('ASSETS',_asset_dir)
 
 for _token, _color in {

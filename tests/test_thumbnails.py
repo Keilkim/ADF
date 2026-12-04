@@ -76,7 +76,7 @@ def on_screen(home):
 
 
 def has_preview(entry):
-    return entry.preview.pixmap().size() != entry.placeholder.size()
+    return entry.preview.page is not None
 
 
 def test_gallery_draws_only_cards_inside_the_viewport(home):

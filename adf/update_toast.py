@@ -165,7 +165,7 @@ class UpdateToast(QFrame):
             QPushButton#updateToastProceed { background: ACCENT; color: #211b18; border: none; font-weight: 600; }
             QPushButton#updateToastProceed:pressed { background: ACCENT_TEXT; color: white; }
             QPushButton#updateToastProceed:disabled { background: #e8ded8; color: #6b625b; }
-            QPushButton:focus { border: 2px solid ACCENT_TEXT; }
+            QPushButton:focus { border: 2px solid palette(shadow); }
         '''.replace('ACCENT_TEXT', ACCENT_TEXT).replace('ACCENT', ACCENT))
         self.animation = QPropertyAnimation(self, b'pos', self)
         self.reminder = QTimer(self)

@@ -4,19 +4,23 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPainter
 from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
 from .theme import ACCENT, icon
-from .viewer import page_raster
+from .viewer import page_pixmap
 
 HISTORY_KEY = 'recent'
 VIEW_KEY = 'home/recent_view'
 HISTORY_LIMIT = 48
-VISIBLE_RECENT = 8
-GALLERY_COLUMNS = 4
-PREVIEW_SIDE = 160
+GALLERY_COLUMNS = 5
+GALLERY_ROWS = 2
+VISIBLE_RECENT = GALLERY_COLUMNS * GALLERY_ROWS
+MIN_PREVIEW_SIDE = 160
+PREVIEW_PIXELS = 768
+PREVIEW_INSET = 12
 GALLERY_GAP = 12
 
 
@@ -44,18 +48,9 @@ def first_page_preview(path):
                 return None
             page = document[0]
             bounds = page.rect
-            side = min(bounds.width, bounds.height)
-            if side <= 0:
+            if bounds.is_empty or bounds.is_infinite:
                 return None
-            # Keep the top of portrait pages and the center of landscape pages.
-            left = bounds.x0 + (bounds.width - side) / 2
-            clip = pymupdf.Rect(left, bounds.y0, left + side, bounds.y0 + side)
-            pixels = PREVIEW_SIDE * 2
-            preview, _ = page_raster(page, pixels / side, clip)
-            preview = preview.scaled(pixels, pixels, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                     Qt.TransformationMode.SmoothTransformation)
-            preview.setDevicePixelRatio(2)
-            return preview
+            return page_pixmap(page, PREVIEW_PIXELS / max(bounds.width, bounds.height))
     except (OSError, RuntimeError, ValueError, ZeroDivisionError):
         return None
 
@@ -75,6 +70,39 @@ class ElidedLabel(QLabel):
                                                   self.contentsRect().width()))
 
 
+class RecentPreview(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.page = None
+        self.placeholder = icon('doc', '#728097').pixmap(24, 24)
+        self.setObjectName('recentPreview')
+        self.setMinimumHeight(MIN_PREVIEW_SIDE)
+        self.setContentsMargins(PREVIEW_INSET, PREVIEW_INSET, PREVIEW_INSET, PREVIEW_INSET)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_page(self, pixmap):
+        self.page = pixmap
+        self.update()
+
+    def paintEvent(self, event):
+        bounds = self.contentsRect()
+        if bounds.isEmpty():
+            return
+        if self.page is None:
+            pixmap = self.placeholder
+            size = pixmap.deviceIndependentSize().toSize()
+        else:
+            pixmap = self.page
+            size = pixmap.size().scaled(bounds.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            size = size.expandedTo(QSize(1, 1))
+        target = QRect(QPoint(), size)
+        target.moveCenter(bounds.center())
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(target, pixmap)
+
+
 class RecentEntry(QToolButton):
     def __init__(self, path, gallery, parent):
         super().__init__(parent)
@@ -91,14 +119,8 @@ class RecentEntry(QToolButton):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
-        self.preview = QLabel()
-        self.preview.setObjectName('recentPreview')
-        self.preview.setFixedSize(PREVIEW_SIDE, PREVIEW_SIDE)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.placeholder = icon('doc', '#728097').pixmap(24, 24)
-        self.preview.setPixmap(self.placeholder)
-        layout.addWidget(self.preview)
+        self.preview = RecentPreview()
+        layout.addWidget(self.preview, 1)
         self.filename = ElidedLabel(source.name, 'recentName')
         layout.addWidget(self.filename)
         layout.addWidget(ElidedLabel(str(source.parent), 'recentPath'))
@@ -106,8 +128,8 @@ class RecentEntry(QToolButton):
 
     def set_gallery(self, gallery):
         self.preview.setVisible(gallery)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed if gallery else QSizePolicy.Policy.Expanding,
-                           QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Expanding if gallery else QSizePolicy.Policy.Fixed)
 
     def update_filename(self, hovered):
         color = f'color: {ACCENT};' if hovered and self.isEnabled() else ''
@@ -132,11 +154,11 @@ class RecentEntry(QToolButton):
         if version != self.preview_version:
             self.preview_version = version
             pixmap = first_page_preview(self.path) if version is not None else None
-            self.preview.setPixmap(self.placeholder if pixmap is None else pixmap)
+            self.preview.set_page(pixmap)
 
     def release_preview(self):
         if self.preview_version is not None:
-            self.preview.setPixmap(self.placeholder)
+            self.preview.set_page(None)
             self.preview_version = None
         self.preview_pending = True
 
@@ -181,10 +203,13 @@ class RecentDocuments(QStackedWidget):
             button.setText(label)
             button.setToolTip(hint)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            button.setIcon(icon(glyph))
+            view_icon = icon(glyph)
+            view_icon.addPixmap(view_icon.pixmap(24, 24, QIcon.Mode.Active),
+                                QIcon.Mode.Normal, QIcon.State.On)
+            button.setIcon(view_icon)
             button.setIconSize(QSize(17, 17))
             button.setCheckable(True)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             button.clicked.connect(lambda _checked, mode=mode: self.set_view(mode))
             views.addButton(button)
             header.addWidget(button)
@@ -197,13 +222,9 @@ class RecentDocuments(QStackedWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.content = QWidget()
         self.content.setObjectName('recentContent')
-        content_layout = QVBoxLayout(self.content)
-        content_layout.setContentsMargins(0, 0, 0, 24)
-        content_layout.setSpacing(16)
-        self.grid = QGridLayout()
+        self.grid = QGridLayout(self.content)
+        self.grid.setContentsMargins(0, 0, 0, 24)
         self.grid.setHorizontalSpacing(GALLERY_GAP)
-        content_layout.addLayout(self.grid)
-        content_layout.addStretch(1)
         self.scroll.setWidget(self.content)
         layout.addWidget(self.scroll, 1)
         self.addWidget(self.recent)
@@ -294,15 +315,20 @@ class RecentDocuments(QStackedWidget):
     def column_count(self, width):
         if not self.gallery:
             return 1
-        return max(1, min(GALLERY_COLUMNS, (width + GALLERY_GAP) // (PREVIEW_SIDE + GALLERY_GAP)))
+        return max(1, min(GALLERY_COLUMNS, (width + GALLERY_GAP) // (MIN_PREVIEW_SIDE + GALLERY_GAP)))
 
     def reflow(self, width):
         while self.grid.count():
             self.grid.takeAt(0)
         self.columns = self.column_count(width)
-        self.grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-                               if self.gallery else Qt.AlignmentFlag.AlignTop)
+        self.grid.setAlignment(Qt.AlignmentFlag(0) if self.gallery else Qt.AlignmentFlag.AlignTop)
         self.grid.setVerticalSpacing(GALLERY_GAP if self.gallery else 7)
+        # Keep a short history on the same grid as a full gallery.
+        rows = max(GALLERY_ROWS, (len(self.entries) + self.columns - 1) // self.columns)
+        for column in range(GALLERY_COLUMNS):
+            self.grid.setColumnStretch(column, int(column < self.columns))
+        for row in range(max(rows, self.grid.rowCount())):
+            self.grid.setRowStretch(row, int(self.gallery and row < rows))
         for index, entry in enumerate(self.entries.values()):
             row, column = divmod(index, self.columns)
             self.grid.addWidget(entry, row, column)

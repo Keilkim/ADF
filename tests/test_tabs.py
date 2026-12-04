@@ -296,6 +296,16 @@ class TabTests(unittest.TestCase):
         self.assertEqual(close.toolTip(), '')
         center = close.geometry().center().x()
         self.assertGreaterEqual(min(center - bar.tabRect(0).left(), bar.tabRect(0).right() - center), 15)
+        QTest.mouseMove(bar, bar.tabRect(0).center())
+
+        def glyph_center_y(button):
+            image = button.grab().toImage()
+            rows = [y for y in range(image.height()) for x in range(image.width() // 4, 3 * image.width() // 4)
+                    if (color := image.pixelColor(x, y)).alpha() > 127 and color.value() < 190]
+            top = button.mapTo(self.host.strip, QPoint()).y()
+            return top + (min(rows) + max(rows) + 1) / (2 * image.devicePixelRatio())
+
+        self.assertAlmostEqual(glyph_center_y(close), glyph_center_y(self.host.new_button), delta=1)
         QTest.mouseMove(self.host.new_button)
         normal = close.grab().toImage()
         label_pos = bar.tabRect(0).center()
