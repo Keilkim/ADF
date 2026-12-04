@@ -15,11 +15,11 @@ from PySide6.QtCore import QPoint, QPointF, QTimer, Qt, QEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog
 
-from adf.app import MainWindow
-from adf.compare_widgets import CompareDialog
-from adf.stamps import StampLibrary
-from adf.stamp_widgets import StampDialog
-from adf.document import PdfDocument
+from xdf.app import MainWindow
+from xdf.compare_widgets import CompareDialog
+from xdf.stamps import StampLibrary
+from xdf.stamp_widgets import StampDialog
+from xdf.document import PdfDocument
 
 
 def stamp_data():
@@ -93,7 +93,7 @@ class FeatureWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
-        from adf.theme import STYLE
+        from xdf.theme import STYLE
         cls.app.setStyleSheet(STYLE)
 
     def setUp(self):

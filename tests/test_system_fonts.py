@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pymupdf
 from fontTools.ttLib import TTFont, TTCollection
 
-from adf.fonts import installed_font
-from adf.system_fonts import refresh_fonts, resolve_font_face, resolve_font_file
+from xdf.fonts import installed_font
+from xdf.system_fonts import refresh_fonts, resolve_font_face, resolve_font_file
 from test_fonts import fixture_font
 
 
@@ -17,7 +17,7 @@ class SystemFontTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='adf-font-discovery-')
         self.root = Path(self.temp.name)
-        self.paths = patch('adf.system_fonts.font_paths', side_effect=lambda: sorted(self.root.glob('*')))
+        self.paths = patch('xdf.system_fonts.font_paths', side_effect=lambda: sorted(self.root.glob('*')))
         self.paths.start()
         refresh_fonts()
 
@@ -94,11 +94,11 @@ class SystemFontTests(unittest.TestCase):
         self.assertAlmostEqual(installed_font('ADF Weight Semibold').metrics.glyph_advance(ord('A')), .8, places=3)
 
     def test_newly_installed_font_is_found_after_inventory_refresh(self):
-        with patch('adf.system_fonts.time.monotonic', return_value=10):
+        with patch('xdf.system_fonts.time.monotonic', return_value=10):
             self.assertIsNone(resolve_font_face('ADFLater'))
         with self.font('ADF Later', 'ADFLater') as font:
             font.save(self.root/'later.ttf')
-        with patch('adf.system_fonts.time.monotonic', return_value=12):
+        with patch('xdf.system_fonts.time.monotonic', return_value=12):
             self.assertIsNotNone(resolve_font_face('ADFLater'))
 
     def test_broken_font_does_not_hide_other_installed_fonts(self):

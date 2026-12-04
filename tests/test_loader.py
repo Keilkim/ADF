@@ -13,9 +13,9 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf import loading
-from adf.document import PasswordRequired, PdfDocument
-from adf.loading import LoadCanceled, PdfLoader, read_pdf_bytes
+from xdf import loading
+from xdf.document import PasswordRequired, PdfDocument
+from xdf.loading import LoadCanceled, PdfLoader, read_pdf_bytes
 
 CHANGED = '파일을 읽는 동안 PDF가 변경되었습니다. 다시 열어 주세요.'
 
@@ -92,7 +92,7 @@ class LoaderTests(unittest.TestCase):
                                       dict(st_mtime_ns=result.st_mtime_ns+5_000_000_000))
             return result
 
-        with patch('adf.loading.os.fstat', side_effect=fstat):
+        with patch('xdf.loading.os.fstat', side_effect=fstat):
             with self.assertRaises(OSError) as raised:
                 read_pdf_bytes(self.source)
         self.assertEqual(str(raised.exception), CHANGED)
@@ -132,7 +132,7 @@ class LoaderTests(unittest.TestCase):
         events = dict(finished=[], failed=[])
         loader.finished.connect(events['finished'].append)
         loader.failed.connect(events['failed'].append)
-        with patch('adf.loading.READ_CHUNK_DELAY', .05):
+        with patch('xdf.loading.READ_CHUNK_DELAY', .05):
             loader.start()
             self.assertTrue(loader.active)
             wait_for(lambda: loader._thread.isRunning(), 2000)
@@ -152,7 +152,7 @@ class LoaderTests(unittest.TestCase):
         loader.finished.connect(events['finished'].append)
         loader.failed.connect(events['failed'].append)
         paths, observe_files = self.observed_working_files()
-        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files:
+        with patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files:
             loader.start()
             # The queued result owns the working copy until its event is delivered.
             self.assertTrue(loader._thread.wait(5000))
@@ -163,7 +163,7 @@ class LoaderTests(unittest.TestCase):
 
     def test_password_retry_reuses_the_bytes(self):
         loader = PdfLoader(self.protected)
-        with patch('adf.loading.read_pdf_bytes', wraps=read_pdf_bytes) as reads:
+        with patch('xdf.loading.read_pdf_bytes', wraps=read_pdf_bytes) as reads:
             events = self.run_loader(loader)
             self.assertEqual(events['password'], [False])
             self.assertEqual(events['finished'], [])
@@ -232,7 +232,7 @@ class LoaderTests(unittest.TestCase):
         document.close()
 
     def test_large_encrypted_document_reuses_and_removes_its_working_file(self):
-        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1):
+        with patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1):
             loader = PdfLoader(self.protected)
             events = self.run_loader(loader)
             self.assertEqual(events['password'], [False])
@@ -268,7 +268,7 @@ class LoaderTests(unittest.TestCase):
             release.wait(5)
             return read_pdf_bytes(*args, **kwargs)
 
-        with patch('adf.loading.read_pdf_bytes', side_effect=read):
+        with patch('xdf.loading.read_pdf_bytes', side_effect=read):
             try:
                 for reader in readers:
                     reader.start()
@@ -305,11 +305,13 @@ class LoaderTests(unittest.TestCase):
                 finished = []
                 loader = PdfLoader(self.large)
                 loader.finished.connect(finished.append)
-                with (patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files,
-                      patch('adf.loading._read_pdf', read)):
+                with (patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1), observe_files,
+                      patch('xdf.loading._read_pdf', read)):
                     loader.start()
                     try:
-                        self.assertTrue(wait_for(written.is_set))
+                        # The standalone loader starts immediately. Wait on its read
+                        # thread so GUI events cannot delay the check past the pause.
+                        self.assertTrue(written.wait(5))
                         self.assertTrue(paths[0].is_file())
                     finally:
                         loader.cancel()
@@ -326,13 +328,13 @@ class LoaderTests(unittest.TestCase):
                 super().__init__()
                 paths.append(self.path)
 
-        return paths, patch('adf.loading.WorkingPdf', ObservedFile)
+        return paths, patch('xdf.loading.WorkingPdf', ObservedFile)
 
     def test_a_broken_large_file_fails_without_naming_or_keeping_its_working_copy(self):
         broken = self.folder/'broken.pdf'
         broken.write_bytes(b'%PDF-1.7\n' + bytes(range(256))*20)
         paths, observed = self.observed_working_files()
-        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
+        with patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
             events = self.run_loader(PdfLoader(broken))
         self.assertEqual(len(paths), 1)
         (error,) = events['failed']
@@ -356,7 +358,7 @@ class LoaderTests(unittest.TestCase):
 
         gc.disable()
         try:
-            with patch('adf.loading.reserve_pdf_bytes', side_effect=reserve):
+            with patch('xdf.loading.reserve_pdf_bytes', side_effect=reserve):
                 events = self.run_loader(PdfLoader(broken))
             self.assertEqual(len(events['failed']), 1)
             # The error keeps its traceback for the log, but not the buffer.
@@ -367,7 +369,7 @@ class LoaderTests(unittest.TestCase):
 
     def test_canceling_a_password_prompt_removes_the_working_copy_at_once(self):
         paths, observed = self.observed_working_files()
-        with patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
+        with patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1), observed:
             loader = PdfLoader(self.protected)
             events = self.run_loader(loader)
             self.assertEqual(events['password'], [False])
@@ -400,7 +402,7 @@ class LoaderTests(unittest.TestCase):
         for loader in loaders:
             loader.finished.connect(lambda item: documents.append(item) if item is not None else None)
         try:
-            with (patch('adf.loading.read_pdf_bytes', side_effect=read),
+            with (patch('xdf.loading.read_pdf_bytes', side_effect=read),
                   patch.object(PdfLoader, '_start_read', start_read)):
                 for loader in loaders:
                     loader.start()
@@ -421,7 +423,7 @@ class LoaderTests(unittest.TestCase):
 
 
     def test_window_password_retry_reads_the_file_once(self):
-        from adf.app import MainWindow
+        from xdf.app import MainWindow
         window = MainWindow(smoke=True)
         answers = iter([('wrong', True), ('reader', True)])
         prompts = []
@@ -431,7 +433,7 @@ class LoaderTests(unittest.TestCase):
             return next(answers)
 
         try:
-            with patch('adf.loading.read_pdf_bytes', wraps=read_pdf_bytes) as reads,                     patch('adf.app.QInputDialog.getText', side_effect=ask), patch.object(window, 'error') as error:
+            with patch('xdf.loading.read_pdf_bytes', wraps=read_pdf_bytes) as reads,                     patch('xdf.app.QInputDialog.getText', side_effect=ask), patch.object(window, 'error') as error:
                 self.assertTrue(window.open_path(self.protected))
                 error.assert_not_called()
             self.assertEqual(reads.call_count, 1)
@@ -443,7 +445,7 @@ class LoaderTests(unittest.TestCase):
             self.assertEqual(window.stack.currentIndex(), 1)
             # Declining the prompt cancels the open and keeps the open document.
             opened = window.document
-            with patch('adf.app.QInputDialog.getText', return_value=('', False)),                     patch.object(window, 'maybe_save', return_value=True):
+            with patch('xdf.app.QInputDialog.getText', return_value=('', False)),                     patch.object(window, 'maybe_save', return_value=True):
                 self.assertFalse(window.open_path(self.protected))
             self.assertIs(window.document, opened)
             self.assertEqual(window.notice.currentMessage(), '문서 열기를 취소했습니다')
@@ -455,7 +457,7 @@ class LoaderTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_window_shows_the_skeleton_while_reading_and_stays_responsive(self):
-        from adf.app import MainWindow
+        from xdf.app import MainWindow
         window = MainWindow(smoke=True)
         window.show()
         pages = []
@@ -485,7 +487,7 @@ class LoaderTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_window_close_cancels_a_running_load(self):
-        from adf.app import MainWindow
+        from xdf.app import MainWindow
         window = MainWindow(smoke=True)
         window.show()
         with patch.object(loading, 'READ_CHUNK_DELAY', .05), patch.object(loading, 'READ_CHUNK', 256):

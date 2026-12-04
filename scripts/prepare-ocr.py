@@ -7,7 +7,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from adf.ocr_models import MODELS, SEARCH_MODELS
+from xdf.ocr_models import MODELS, SEARCH_MODELS
 
 
 def fetch(models, folder):

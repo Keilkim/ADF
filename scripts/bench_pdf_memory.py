@@ -4,7 +4,7 @@ For each PDF, opened as the loader does it, either into one in-memory buffer
 or through a private working copy, this reports the time until the first
 page is rendered and the peak memory of the process. Every case runs in its
 own process so peaks do not carry over. The result decides
-PDF_MEMORY_FILE_BYTES and PDF_MEMORY_TOTAL_BYTES in adf/private_files.py.
+PDF_MEMORY_FILE_BYTES and PDF_MEMORY_TOTAL_BYTES in xdf/private_files.py.
 
     python scripts/bench_pdf_memory.py --folder <scratch> [--sizes 16,32,64,128,256] [--repeat 3]
     python scripts/bench_pdf_memory.py --files a.pdf b.pdf
@@ -78,9 +78,9 @@ def case(path, mode):
     """Child process: open like PdfLoader and render the first page as the viewer does."""
     sys.path.insert(0, str(ROOT))
     import pymupdf
-    from adf.document import PdfDocument
-    from adf.loading import _read_pdf
-    from adf.private_files import WorkingPdf
+    from xdf.document import PdfDocument
+    from xdf.loading import _read_pdf
+    from xdf.private_files import WorkingPdf
     _, _, before = memory()
     started = time.perf_counter()
     size = Path(path).stat().st_size

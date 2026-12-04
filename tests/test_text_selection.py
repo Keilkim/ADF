@@ -17,8 +17,8 @@ from PySide6.QtGui import QFocusEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from adf.app import MainWindow
-from adf.selection_widgets import PageText, RegionSelection, TextSelection
+from xdf.app import MainWindow
+from xdf.selection_widgets import PageText, RegionSelection, TextSelection
 
 LINES = [(60, 'First line of the paragraph'), (76, 'second line continues here'), (92, 'third line ends it.'),
          (150, 'Another paragraph below')]

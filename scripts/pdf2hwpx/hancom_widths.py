@@ -8,7 +8,7 @@ widths no font library reads, and draws characters a font lacks (Korean
 in Arial) with a fallback. Both decide where Hancom wraps a line. Each
 character is written ten times between two bars, '|cccccccccc|', at 20 pt;
 the bars' distance in Hancom's page image, less the bars' own '||', is ten
-advances. The result, in em, goes to adf/pdf2hwpx/hancom_widths.json,
+advances. The result, in em, goes to xdf/pdf2hwpx/hancom_widths.json,
 which font_metrics.glyph_width reads. HFT fonts ship with Hancom Office,
 so the table holds on every PC with it.
 """
@@ -26,8 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hwpx import HwpxDocument  # noqa: E402
 from width_check import DPI, RENDERER, SIZE, bars  # noqa: E402
 
-from adf.pdf2hwpx.font_metrics import _hancom_font_folders  # noqa: E402
-from adf.pdf2hwpx.hwpx_writer import _sync_manifest, add_runs  # noqa: E402
+from xdf.pdf2hwpx.font_metrics import _hancom_font_folders  # noqa: E402
+from xdf.pdf2hwpx.hwpx_writer import _sync_manifest, add_runs  # noqa: E402
 
 REPEAT = 10
 CHARACTERS = (''.join(chr(code) for code in range(0x20, 0x7F))
@@ -116,7 +116,7 @@ def main():
     args = parser.parse_args()
     fonts = args.fonts.split(',') if args.fonts else hft_fonts() + LATIN_FONTS
     args.out.mkdir(parents=True, exist_ok=True)
-    table_path = Path(__file__).resolve().parents[2] / 'adf' / 'pdf2hwpx' / 'hancom_widths.json'
+    table_path = Path(__file__).resolve().parents[2] / 'xdf' / 'pdf2hwpx' / 'hancom_widths.json'
     table = json.loads(table_path.read_text(encoding='utf-8')) if table_path.is_file() else {}
     for start in range(0, len(fonts), args.batch):
         batch = fonts[start:start + args.batch]

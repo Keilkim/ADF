@@ -32,14 +32,14 @@ except SystemExit as exit:
     code = exit.code
 except BaseException as error:
     code = type(error).__name__
-print(json.dumps(dict(code=code, modules=[m for m in ('adf.app', 'adf.viewer', 'PySide6.QtWidgets')
+print(json.dumps(dict(code=code, modules=[m for m in ('xdf.app', 'xdf.viewer', 'PySide6.QtWidgets')
                                               if m in sys.modules])))
 '''
 
 
 class StartupTests(unittest.TestCase):
     def test_viewer_and_app_do_not_import_numpy_or_http(self):
-        for module in ('adf.viewer', 'adf.app'):
+        for module in ('xdf.viewer', 'xdf.app'):
             with self.subTest(module=module):
                 loaded = run_python(f'import json, sys, {module}; '
                                     'print(json.dumps([m for m in ("numpy", "http.client") if m in sys.modules]))')
@@ -60,8 +60,8 @@ class StartupTests(unittest.TestCase):
             import main
         finally:
             sys.path.remove(str(ROOT))
-        from adf.comparison import comparison_worker
-        from adf.loading import loading_worker
+        from xdf.comparison import comparison_worker
+        from xdf.loading import loading_worker
         self.assertEqual(main.worker_entry(['--compare-worker', 'a.json']), (comparison_worker, 'a.json'))
         self.assertEqual(main.worker_entry(['--load-worker', 'b.json']), (loading_worker, 'b.json'))
         for arguments in (['--worker', 'a.json'], ['--load-worker'], ['--load-worker', 'a', 'b'],
@@ -71,9 +71,9 @@ class StartupTests(unittest.TestCase):
     def test_converter_names_load_on_first_use(self):
         loaded = run_python(
             'import json, sys\n'
-            'import adf.pdf2hwpx as package\n'
-            'before = "adf.pdf2hwpx.ai" in sys.modules\n'
-            'from adf.pdf2hwpx import ConversionError, DEFAULT_MODEL, convert_document\n'
+            'import xdf.pdf2hwpx as package\n'
+            'before = "xdf.pdf2hwpx.ai" in sys.modules\n'
+            'from xdf.pdf2hwpx import ConversionError, DEFAULT_MODEL, convert_document\n'
             'names = all(hasattr(package, name) for name in package.__all__)\n'
             'try:\n'
             '    package.missing_name\n'

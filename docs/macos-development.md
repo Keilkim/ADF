@@ -25,9 +25,9 @@ gh workflow run macos-release.yml --repo Keilkim/ADF --ref main -f tag=v0.3.49
 
 ## 지원 범위
 
-- **Apple Silicon Mac, macOS 15 이상.** PySide6 6.11.2 wheel의 Apple Silicon용 모듈(`QtCore.abi3.so` 등)이 macOS 15.0 기준으로 빌드되어 있습니다. `ADF.spec`은 `LSMinimumSystemVersion`을 15.0으로 두고, `scripts/verify-release.py`가 앱에 든 모든 실행 파일의 최소 버전이 이 값을 넘지 않는지 검사합니다.
+- **Apple Silicon Mac, macOS 15 이상.** PySide6 6.11.2 wheel의 Apple Silicon용 모듈(`QtCore.abi3.so` 등)이 macOS 15.0 기준으로 빌드되어 있습니다. `XDF.spec`은 `LSMinimumSystemVersion`을 15.0으로 두고, `scripts/verify-release.py`가 앱에 든 모든 실행 파일의 최소 버전이 이 값을 넘지 않는지 검사합니다.
 - **Intel Mac은 지원하지 않습니다.** OCR에 쓰는 ONNX Runtime 1.29.0이 Intel Mac용 wheel을 제공하지 않습니다.
-- Windows 탐색기 확장(`native-shell/`)과 설치 프로그램(`installer/adf.iss`, `scripts/*.ps1`)은 Windows 전용입니다. Mac에서는 Finder의 **다음으로 열기**나 끌어 놓기로 PDF를 엽니다.
+- Windows 탐색기 확장(`native-shell/`)과 설치 프로그램(`installer/xdf.iss`, `scripts/*.ps1`)은 Windows 전용입니다. Mac에서는 Finder의 **다음으로 열기**나 끌어 놓기로 PDF를 엽니다.
 
 ## 저장소와 개발 환경
 
@@ -42,8 +42,8 @@ git pull --ff-only origin main
 처음 받는 경우:
 
 ```bash
-git clone https://github.com/Keilkim/ADF.git
-cd ADF
+git clone https://github.com/Keilkim/ADF.git xdf
+cd xdf
 ```
 
 Python 3.12를 준비합니다. Homebrew의 Python은 설치한 macOS 기준으로 빌드되어 앱에 넣으면 이전 macOS에서 실행되지 않을 수 있습니다. python.org 설치 파일이나 [uv](https://docs.astral.sh/uv/)가 받는 Python을 사용하세요. 2026-09-10 빌드에는 uv의 CPython 3.12.14(macOS 11 대상)를 사용했습니다. Windows의 가상 환경은 옮기지 않고 Mac에서 새로 만듭니다.
@@ -73,7 +73,7 @@ Windows 전용 검사 3개는 건너뜁니다. 화면 조작은 일반 실행 �
 bash scripts/build-macos.sh
 ```
 
-의존성 설치, OpenCV 빌드, 아이콘·OCR 모델·고지·대응 소스 준비, PyInstaller 앱 번들, DMG, 해시와 패키지 정적 검사까지 실행해 `dist/ADF.app`과 `release/ADF-<버전>-macOS.dmg`를 만듭니다. 함께 배포할 대응 소스·외부 라이브러리 소스·해시는 `release/ADF-Source-<버전>-macOS.zip`처럼 `-macOS`가 붙은 이름으로 만들어 Windows 파일과 구분합니다. `python3.12`가 없으면 `PYTHON=/경로/python3.12`로 가상 환경을 만들 Python을 지정합니다. 버전은 `adf/__init__.py`에서 읽습니다.
+의존성 설치, OpenCV 빌드, 아이콘·OCR 모델·고지·대응 소스 준비, PyInstaller 앱 번들, DMG, 해시와 패키지 정적 검사까지 실행해 `dist/XDF.app`과 `release/XDF-<버전>-macOS.dmg`를 만듭니다. 대응 소스·외부 라이브러리 소스·해시는 `release/XDF-Source-<버전>-macOS.zip`처럼 `-macOS`가 붙은 이름을 사용합니다. GitHub 배포 워크플로는 업데이트 호환성을 위해 기존 공개 파일명을 사용합니다. `python3.12`가 없으면 `PYTHON=/경로/python3.12`로 가상 환경을 만들 Python을 지정합니다. 버전은 `xdf/__init__.py`에서 읽습니다.
 
 앱에 들어가는 파일명은 서명 전에 NFD 형식으로 맞춥니다. APFS의 Git 체크아웃에는 조합형(NFC) 한글 파일명이 남을 수 있지만 Finder는 설치 복사 중 분해형(NFD)으로 바꿉니다. 조합형 이름으로 서명하면 빌드 폴더의 서명 검사와 Apple 공증은 통과해도 설치 후 문서 파일이 추가·누락된 것으로 판정되어 앱이 차단됩니다. `scripts/test-macos-copy.py`가 공증 전에 별도 복사본에 Finder와 같은 파일명 변환을 적용한 뒤 서명을 검사하며, 최종 정적 검사에서도 모든 번들 파일명이 NFD인지 확인합니다. 공개 전에는 실제 Finder로 응용 프로그램 폴더에 복사한 앱의 서명·실행도 확인합니다.
 
@@ -89,7 +89,7 @@ ADF_CODESIGN_IDENTITY="Developer ID Application: <이름> (<팀 ID>)" \
 ADF_NOTARY_PROFILE=ADF-notary bash scripts/build-macos.sh
 ```
 
-PyInstaller가 앱의 모든 실행 파일과 라이브러리를 hardened runtime으로 서명하고 `installer/adf.entitlements`를 적용합니다. 이 권한은 LGPL 라이브러리를 사용자가 교체할 수 있도록 라이브러리 서명자 일치 검사만 끕니다. 스크립트는 앱과 DMG를 각각 공증 제출하고 결과를 붙여(staple) 인터넷 없이 처음 실행해도 Gatekeeper가 확인할 수 있게 합니다. 공증 기록은 `.tools/verification/notarization-*.json`에 남습니다. 인증서, 앱 암호와 공증 기록은 저장소에 넣지 않습니다.
+PyInstaller가 앱의 모든 실행 파일과 라이브러리를 hardened runtime으로 서명하고 `installer/xdf.entitlements`를 적용합니다. 이 권한은 LGPL 라이브러리를 사용자가 교체할 수 있도록 라이브러리 서명자 일치 검사만 끕니다. 스크립트는 앱과 DMG를 각각 공증 제출하고 결과를 붙여(staple) 인터넷 없이 처음 실행해도 Gatekeeper가 확인할 수 있게 합니다. 공증 기록은 `.tools/verification/notarization-*.json`에 남습니다. 인증서, 앱 암호와 공증 기록은 저장소에 넣지 않습니다.
 
 ### OpenCV
 
@@ -107,9 +107,9 @@ PyPI의 macOS용 opencv-python 5.0.0.93 wheel(일반판·headless 모두)은 Hom
 ## 빌드 후 확인
 
 ```bash
-.venv/bin/python scripts/test-frozen-worker.py dist/ADF.app/Contents/MacOS/ADF \
+.venv/bin/python scripts/test-frozen-worker.py dist/XDF.app/Contents/MacOS/XDF \
   --report .tools/verification/frozen-worker-macos.json
-QT_QPA_PLATFORM=offscreen dist/ADF.app/Contents/MacOS/ADF \
+QT_QPA_PLATFORM=offscreen dist/XDF.app/Contents/MacOS/XDF \
   --smoke-test "$PWD/.tools/verification/smoke-macos/smoke.json"
 ```
 
@@ -117,10 +117,10 @@ QT_QPA_PLATFORM=offscreen dist/ADF.app/Contents/MacOS/ADF \
 
 ## Mac에서 우선 확인할 부분
 
-1. **화면 안내의 Ctrl 표기:** 단축키는 Qt가 Mac에서 ⌘로 바꾸지만 기능 둘러보기, 복사 알림, 화면 알림, 대화상자와 사용안내의 "Ctrl+…" 문구는 그대로 표시됩니다(`adf/intro_widgets.py`, `adf/notice_widgets.py`, `adf/app.py`, `adf/dialogs.py`, `docs/사용안내.html`).
-2. **Finder에서 PDF 열기:** `ADF.spec`의 PDF 문서 유형 선언과 `adf/app.py`의 `FileOpen` 처리가 있습니다. 앱이 꺼진 상태와 열린 상태에서 PDF 더블클릭·여러 파일 열기·끌어 놓기를 설치한 앱으로 확인합니다.
+1. **화면 안내의 Ctrl 표기:** 단축키는 Qt가 Mac에서 ⌘로 바꾸지만 기능 둘러보기, 복사 알림, 화면 알림, 대화상자와 사용안내의 "Ctrl+…" 문구는 그대로 표시됩니다(`xdf/intro_widgets.py`, `xdf/notice_widgets.py`, `xdf/app.py`, `xdf/dialogs.py`, `docs/사용안내.html`).
+2. **Finder에서 PDF 열기:** `XDF.spec`의 PDF 문서 유형 선언과 `xdf/app.py`의 `FileOpen` 처리가 있습니다. 앱이 꺼진 상태와 열린 상태에서 PDF 더블클릭·여러 파일 열기·끌어 놓기를 설치한 앱으로 확인합니다.
 3. **화면과 입력:** Retina 배율, 트랙패드 스크롤·확대, 한글 입력, 실제 인쇄 대화상자를 확인합니다. 스모크 검사는 offscreen이라 이 부분을 대신하지 않습니다.
-4. **PDF 글꼴:** Apple SD Gothic Neo처럼 CID-keyed CFF로 내장된 글꼴은 `adf/fonts.py`가 원본 글꼴로 재사용하지 않아(의도된 제한) 편집할 때 대체 글꼴 확인 창이 나타납니다. 그래서 시작 안내 PDF는 Mac에서 TrueType인 AppleGothic을 넣습니다. 또 MuPDF가 텍스트의 글꼴 이름을 구분 접두어를 포함해 31바이트로 잘라(`WVUWMG+Apple SD Gothic Neo Regu`) 긴 이름의 글꼴은 같은 PC 글꼴이 있어도 찾지 못합니다. Windows에서도 이름이 긴 글꼴이면 같은 확인 창이 나타납니다.
+4. **PDF 글꼴:** Apple SD Gothic Neo처럼 CID-keyed CFF로 내장된 글꼴은 `xdf/fonts.py`가 원본 글꼴로 재사용하지 않아(의도된 제한) 편집할 때 대체 글꼴 확인 창이 나타납니다. 그래서 시작 안내 PDF는 Mac에서 TrueType인 AppleGothic을 넣습니다. 또 MuPDF가 텍스트의 글꼴 이름을 구분 접두어를 포함해 31바이트로 잘라(`WVUWMG+Apple SD Gothic Neo Regu`) 긴 이름의 글꼴은 같은 PC 글꼴이 있어도 찾지 못합니다. Windows에서도 이름이 긴 글꼴이면 같은 확인 창이 나타납니다.
 5. **로컬 자료:** 도장 보관함은 Qt의 `AppLocalDataLocation`(`~/Library/Application Support/ADF/ADF`)에 저장합니다. 앱을 다시 실행해 보관 상태를 확인합니다.
 
 ## 현재 검증과 배포 상태
@@ -132,7 +132,7 @@ QT_QPA_PLATFORM=offscreen dist/ADF.app/Contents/MacOS/ADF \
 - 스모크 검사: 서명한 설치 앱(hardened runtime)에서 87개 항목 모두 통과했습니다. 앱 안의 소스 열람과 설치된 소스 확인, OCR(표 1개·그림 2개 인식), 페이지 번호 삭제를 포함합니다.
 - 설치 앱 작업 검사(`test-frozen-worker.py`): 서명한 앱에서 병합·분할·추출·압축, 덮어쓰기 거부, 원본 보존 통과.
 - 패키지 정적 검사(`verify-release.py`): 소스 571개와 앱의 코드 모듈 39개·자원 455개 일치, OCR 모델 5개, 외부 원본 소스 31개, 영상 코덱 없음, 끊어진 링크 없음, 실행 파일 최소 macOS 15.0.
-- `ADF.spec`이 제외한 Qt 프레임워크(QtQml·QtQuick·QtPdf·가상 키보드)를 가리키는 링크가 남아 서명 검증이 실패하던 문제는 링크 대상까지 걸러 해결했습니다. Windows 빌드에도 같은 필터가 적용되므로 다음 Windows 빌드에서 결과를 확인합니다.
+- `XDF.spec`이 제외한 Qt 프레임워크(QtQml·QtQuick·QtPdf·가상 키보드)를 가리키는 링크가 남아 서명 검증이 실패하던 문제는 링크 대상까지 걸러 해결했습니다. Windows 빌드에도 같은 필터가 적용되므로 다음 Windows 빌드에서 결과를 확인합니다.
 - 번들 식별자는 `io.github.keilkim.adf`입니다. 0.3.25 첫 공개 전에 임시 값 `local.adf.pdf`를 대체했습니다. 바꾸면 Finder 연결과 macOS 권한 설정이 새 앱으로 취급되므로 이후에는 유지합니다.
 - Mac 첫 배포는 0.3.25로 준비합니다. 기존 0.3.24 Windows 릴리즈 파일은 유지하고, Mac 배포 파일도 대응 소스·해시·검증 범위와 함께 제공합니다. 변경과 검증 범위는 [0.3.25 검증 기록](검증-0.3.25.md)에 있습니다.
 - 공식 사이트의 Mac 다운로드 버튼은 검증된 배포 파일이 게시되면 [site/README.md](../site/README.md)의 방법으로 연결합니다.

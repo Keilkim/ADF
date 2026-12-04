@@ -10,8 +10,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf.app import MainWindow
-from adf.selection_widgets import PageText, RegionSelection
+from xdf.app import MainWindow
+from xdf.selection_widgets import PageText, RegionSelection
 from test_fonts import fixture_font
 
 

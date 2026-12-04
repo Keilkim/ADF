@@ -5,9 +5,9 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from adf.pdf2hwpx import native_page
-from adf.pdf2hwpx.font_metrics import glyph_width
-from adf.pdf2hwpx.pdf_reader import PdfFormatting, fit_line, line_width
+from xdf.pdf2hwpx import native_page
+from xdf.pdf2hwpx.font_metrics import glyph_width
+from xdf.pdf2hwpx.pdf_reader import PdfFormatting, fit_line, line_width
 
 MALGUN = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'malgun.ttf'
 KOREAN = ('원도심의 빈 상가를 새로운 활동 공간으로 바꾸고 청년과 문화예술인의 활동을 지원한다. '
@@ -136,7 +136,7 @@ WINGDINGS_FILE = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'wingd
 def test_symbol_glyph_outline_names_its_wingdings_character():
     from fontTools.ttLib import TTFont
 
-    from adf.pdf2hwpx.symbol_fonts import WINGDINGS, _codes_by_outline, _outline
+    from xdf.pdf2hwpx.symbol_fonts import WINGDINGS, _codes_by_outline, _outline
     font = TTFont(str(WINGDINGS_FILE))
     glyph = next(table.cmap[0xF08D] for table in font['cmap'].tables if 0xF08D in table.cmap)
     # A subset keeps this outline without a character map; it still names ❷.
@@ -178,7 +178,7 @@ def test_two_up_sheet_is_read_as_two_columns():
 
 
 def test_two_up_sheet_writes_a_two_column_section_and_the_next_page_has_one(tmp_path):
-    from adf.pdf2hwpx import convert_document
+    from xdf.pdf2hwpx import convert_document
     source = tmp_path / 'two_up.pdf'
     with pymupdf.open() as pdf:
         _two_up(pdf)
@@ -209,7 +209,7 @@ def test_first_line_indented_by_position_stays_in_its_paragraph():
 
 @pytest.mark.skipif(not MALGUN.is_file(), reason='needs a Korean font')
 def test_hancom_break_width_lets_spaces_shrink_five_percent():
-    from adf.pdf2hwpx.pdf_reader import break_width
+    from xdf.pdf2hwpx.pdf_reader import break_width
     # Measured in Hancom: nine half-em spaces at 10 pt (45 pt) shrink by
     # 2.25 pt, so a line 2 pt over its room stays one line.
     runs = [dict(text=' '.join(['가나다'] * 10), font='맑은 고딕', font_size_pt=10)]

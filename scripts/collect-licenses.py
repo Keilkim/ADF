@@ -265,7 +265,7 @@ def main() -> None:
                 "packages": installed, "source_archives": sources,
                 "license_text_sources": texts, "library_modifications": "None; official upstream wheels are bundled."}
     sys.path.insert(0, str(ROOT))
-    from adf.ocr_models import MODELS, SEARCH_MODELS, SEARCH_REVISION
+    from xdf.ocr_models import MODELS, SEARCH_MODELS, SEARCH_REVISION
     manifest['ocr_models'] = MODELS
     manifest['ocr'] = dict(runtime='ONNX Runtime CPU', network='Offline; model files are included in the installer.',
         model_origin='PaddlePaddle / PaddleOCR; ONNX conversions distributed by RapidAI',

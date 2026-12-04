@@ -4,7 +4,7 @@ Explorer starts one process per file when several PDFs are opened at once.
 The first process to create a session-local mutex becomes the primary and
 serves a QLocalServer; every later start sends its files there and exits, so
 the files open as tabs (or windows) of the primary. main.py runs the
-forwarder before adf.app is imported: this module uses only the standard
+forwarder before xdf.app is imported: this module uses only the standard
 library, ctypes and QtCore/QtNetwork at module level.
 
 Any failure, at any step, means "open locally as before".
@@ -313,7 +313,7 @@ def forward_if_running(argv, key=None, handle=None):
 
 
 def startup(argv, key=None, settings=None):
-    """Called by main.py before adf.app loads: True when a running XDF took this start."""
+    """Called by main.py before xdf.app loads: True when a running XDF took this start."""
     try:
         if not forwardable(argv, settings):
             return False

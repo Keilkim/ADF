@@ -13,8 +13,8 @@ from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import QApplication, QLineEdit
 from hwpx import HwpxDocument
 
-from adf.app import MainWindow
-from adf.hwpx_widgets import HwpxOptionsDialog, run_hwpx_job
+from xdf.app import MainWindow
+from xdf.hwpx_widgets import HwpxOptionsDialog, run_hwpx_job
 
 
 @pytest.fixture

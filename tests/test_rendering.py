@@ -16,8 +16,8 @@ from PySide6.QtGui import QImage, QDropEvent, QResizeEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QAbstractItemView
 
-from adf.app import MainWindow
-from adf.viewer import page_raster, PAGE_CACHE_BYTES, RENDER_OVERSAMPLE, THUMB_PIXMAP_ROLE
+from xdf.app import MainWindow
+from xdf.viewer import page_raster, PAGE_CACHE_BYTES, RENDER_OVERSAMPLE, THUMB_PIXMAP_ROLE
 
 
 class RenderingTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class RenderingTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
         cls.app.setStyle('Fusion')
-        from adf.theme import STYLE
+        from xdf.theme import STYLE
         cls.app.setStyleSheet(STYLE)
 
     def setUp(self):
@@ -188,7 +188,7 @@ class RenderingTests(unittest.TestCase):
             self.assertIsNotNone(view.pages[0].pixmap)
 
     def test_large_visible_grid_settles_when_it_outgrows_the_reuse_cache(self):
-        from adf import viewer
+        from xdf import viewer
         source = Path(self.temp.name) / 'many.pdf'
         with pymupdf.open() as document:
             for _ in range(60):
@@ -246,7 +246,7 @@ class RenderingTests(unittest.TestCase):
 
     def count_renders(self):
         """Count body renders only; thumbnails draw through page_pixmap."""
-        from adf import viewer
+        from xdf import viewer
         renders = []
 
         def body_raster(page, scale, clip=None, max_pixels=16_000_000):
@@ -366,7 +366,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(view.current, 20)
 
     def test_tab_in_the_back_holds_only_the_shared_cache_and_returns_drawn(self):
-        from adf.skeleton import ShimmerClock
+        from xdf.skeleton import ShimmerClock
         renders = self.count_renders()
         self.window.resize(1460, 1000)
         view = self.open_sheets()
@@ -390,7 +390,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(renders[settled:], [])
 
     def test_a_page_that_cannot_be_drawn_does_not_hold_back_the_rest(self):
-        from adf import viewer
+        from xdf import viewer
         self.window.resize(1460, 1000)
         view = self.open_sheets(12)
         view.set_mode('grid')
@@ -435,7 +435,7 @@ class RenderingTests(unittest.TestCase):
         self.errors.clear()
 
     def test_a_zoomed_broken_page_is_tried_once_across_scrolled_regions(self):
-        from adf import viewer
+        from xdf import viewer
         view = self.window.view
         view.set_mode('single')
         view.goto(0)
@@ -486,7 +486,7 @@ class RenderingTests(unittest.TestCase):
         self.errors.clear()
 
     def test_fitted_page_resized_in_the_back_returns_with_its_old_image(self):
-        from adf.skeleton import ShimmerClock
+        from xdf.skeleton import ShimmerClock
         renders = self.count_renders()
         self.window.resize(1460, 1000)
         view = self.open_sheets(12)
@@ -525,7 +525,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(renders[settled:], [])
 
     def test_raster_budget_counts_caches_together(self):
-        from adf import raster_cache
+        from xdf import raster_cache
         with patch.object(raster_cache.RasterCache, '_caches', WeakSet()), patch.object(raster_cache, 'RASTER_CACHE_BYTES', 30):
             body = raster_cache.RasterCache(18, 30)
             rail = raster_cache.RasterCache(48, 30)
@@ -537,7 +537,7 @@ class RenderingTests(unittest.TestCase):
             self.assertIsNone(rail.get('second'))
 
     def test_page_picker_releases_previews_outside_its_viewport(self):
-        from adf.dialogs import ThumbnailList
+        from xdf.dialogs import ThumbnailList
         with pymupdf.open() as document:
             for _ in range(1000):
                 document.new_page()
@@ -648,7 +648,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(thumbs.item(0).sizeHint().height(), normal)
 
     def test_first_view_page_renders_before_the_first_thumbnail(self):
-        import adf.viewer as viewer
+        import xdf.viewer as viewer
         order = []
         original = viewer.page_raster
 
@@ -671,7 +671,7 @@ class RenderingTests(unittest.TestCase):
         self.assertFalse(self.window.view.settle_pending)
 
     def test_placeholder_sweep_runs_only_while_pages_in_view_wait(self):
-        from adf.skeleton import ShimmerClock
+        from xdf.skeleton import ShimmerClock
         clock = ShimmerClock.instance()
         view = self.window.view
 
@@ -684,7 +684,7 @@ class RenderingTests(unittest.TestCase):
         QTest.qWait(80)
         self.assertNotIn(view, set(clock.subscribers))
         self.assertFalse(clock.timer.isActive())
-        with patch('adf.fullscreen.motion_enabled', return_value=True):
+        with patch('xdf.fullscreen.motion_enabled', return_value=True):
             view.start_right = True
             view.set_mode('spread')
             view.goto(1)            # pages 2 and 3 side by side
@@ -705,7 +705,7 @@ class RenderingTests(unittest.TestCase):
             self.assertTrue(all(page.pixmap is not None for page in view.pages[1:]))
             self.assertNotIn(view, set(clock.subscribers))
             self.assertFalse(clock.timer.isActive())
-        with patch('adf.fullscreen.motion_enabled', return_value=False):
+        with patch('xdf.fullscreen.motion_enabled', return_value=False):
             view.render_timer.stop()
             forget_pixels()
             view.render_visible()
@@ -716,7 +716,7 @@ class RenderingTests(unittest.TestCase):
         self.assertFalse(clock.timer.isActive())
 
     def test_unrendered_pages_and_thumbnails_paint_the_placeholder(self):
-        from adf.theme import SKELETON_BASE
+        from xdf.theme import SKELETON_BASE
         view, thumbs = self.window.view, self.window.thumbnails
         view.set_mode('single')
         QTest.qWait(60)

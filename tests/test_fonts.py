@@ -15,10 +15,10 @@ from PySide6.QtGui import QFont, QFontDatabase, QRawFont
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from adf.fonts import EditFont, embedded_font, installed_font, original_font, _cmap_pairs
-from adf.document import PdfDocument
-from adf.text_groups import text_group_at
-from adf.app import MainWindow
+from xdf.fonts import EditFont, embedded_font, installed_font, original_font, _cmap_pairs
+from xdf.document import PdfDocument
+from xdf.text_groups import text_group_at
+from xdf.app import MainWindow
 
 
 def fixture_font(name='ADF Fixture Uninstalled', width=520, space_width=None, extra_codepoints=(), spacer_gid=1):
@@ -157,7 +157,7 @@ class DocumentFontTests(unittest.TestCase):
 
         def run(window):
             window.text_value.setPlainText(text)
-            with patch('adf.app.installed_font', return_value=replacement):
+            with patch('xdf.app.installed_font', return_value=replacement):
                 window.text_font.setCurrentFont(QFont(replacement.label))
             self.assertIs(window.edit_font, replacement)
             self.assertEqual(window.text_value.toPlainText(), text)
@@ -274,7 +274,7 @@ class DocumentFontTests(unittest.TestCase):
         def run(window):
             self.assertEqual(window.text_value.toPlainText(), 'AB C $100')
             self.assertGreater(window.edit_font.metrics.glyph_advance(32), 0)
-            with patch('adf.app.installed_font', return_value=replacement):
+            with patch('xdf.app.installed_font', return_value=replacement):
                 window.text_font.setCurrentFont(QFont(replacement.label))
             self.assertIs(window.edit_font, replacement)
             self.assertEqual(window.text_value.toPlainText(), 'AB C $100')
@@ -303,7 +303,7 @@ class DocumentFontTests(unittest.TestCase):
                     QFontDatabase.removeApplicationFont(font_id)
 
     def test_nonidentity_cid_to_glyph_mapping(self):
-        from adf.fonts import _pdf_mapping
+        from xdf.fonts import _pdf_mapping
         with pymupdf.open(self.path) as doc:
             resource = doc[0].get_fonts(full=True)[0]
             import re
@@ -426,10 +426,10 @@ class DocumentFontTests(unittest.TestCase):
         self.with_window(run)
 
     def test_exact_installed_font_used_for_new_glyph_without_prompt(self):
-        from adf.fonts import EditFont
+        from xdf.fonts import EditFont
         complete = EditFont('ADF Fixture Uninstalled', fixture_font(), 'PC 글꼴')
         def run(window):
-            with patch('adf.app.installed_font', return_value=complete), patch.object(window, 'choose_replacement_font') as choose:
+            with patch('xdf.app.installed_font', return_value=complete), patch.object(window, 'choose_replacement_font') as choose:
                 window.text_value.setPlainText('X')
                 window.check_text_font()
                 choose.assert_not_called()
@@ -438,7 +438,7 @@ class DocumentFontTests(unittest.TestCase):
         self.with_window(run)
 
     def test_replacement_dialog_labels_and_cancel_default(self):
-        from adf.font_widgets import FontSubstituteDialog, OTHER_FONT
+        from xdf.font_widgets import FontSubstituteDialog, OTHER_FONT
         window = MainWindow(smoke=True)
         def inspect(dialog):
             self.assertEqual({dialog.replace.text(), dialog.cancel.text()}, {'대체 글꼴로 편집', '편집 취소'})
@@ -482,13 +482,13 @@ class DocumentFontTests(unittest.TestCase):
         self.with_window(run)
 
     def test_same_name_with_different_glyphs_is_not_automatically_equivalent(self):
-        from adf.fonts import EditFont, equivalent_font
+        from xdf.fonts import EditFont, equivalent_font
         one = EditFont('Same', fixture_font(width=520), 'PDF 내장')
         two = EditFont('Same', fixture_font(width=740), 'PDF 내장')
         self.assertIsNone(equivalent_font([one, two]))
 
     def test_checked_choice_is_reused_only_for_same_font_and_document(self):
-        from adf.font_widgets import FontSubstituteDialog
+        from xdf.font_widgets import FontSubstituteDialog
         window = MainWindow(smoke=True)
         prompts = []
         def accept(dialog):
@@ -513,7 +513,7 @@ class DocumentFontTests(unittest.TestCase):
             window.close()
 
     def test_unchecked_choice_is_not_remembered_and_cancel_does_not_store_it(self):
-        from adf.font_widgets import FontSubstituteDialog
+        from xdf.font_widgets import FontSubstituteDialog
         window = MainWindow(smoke=True)
         try:
             with patch.object(FontSubstituteDialog, 'exec', lambda dialog: 1):
@@ -530,7 +530,7 @@ class DocumentFontTests(unittest.TestCase):
             window.close()
 
     def test_saved_substitute_is_suggested_first_in_later_documents(self):
-        from adf.font_widgets import FontSubstituteDialog
+        from xdf.font_widgets import FontSubstituteDialog
         window = MainWindow(smoke=True)
         window.settings.remove('fonts/substitutes')
         self.addCleanup(window.settings.remove, 'fonts/substitutes')
@@ -553,7 +553,7 @@ class DocumentFontTests(unittest.TestCase):
 
 class SimilarFontTests(unittest.TestCase):
     def test_font_names_split_into_family_weight_and_italic(self):
-        from adf.fonts import font_kind, font_style
+        from xdf.fonts import font_kind, font_style
         self.assertEqual(font_style('AAAAAA+NanumGothic-Bold'), ('nanumgothic', 700, False))
         self.assertEqual(font_style('MalgunGothicBold'), ('malgungothic', 700, False))
         self.assertEqual(font_style('Arial,BoldItalic'), ('arial', 700, True))
@@ -570,8 +570,8 @@ class SimilarFontTests(unittest.TestCase):
         self.assertEqual(font_kind('Unknown'), 'sans')
 
     def test_similar_names_come_first_in_the_nearest_weight(self):
-        from adf.fonts import similar_fonts
-        from adf.system_fonts import font_families
+        from xdf.fonts import similar_fonts
+        from xdf.system_fonts import font_families
         if 'arial' not in font_families():
             self.skipTest('Arial is not installed')
         found = similar_fonts('Arial-BoldMT', 'ABC')
@@ -581,7 +581,7 @@ class SimilarFontTests(unittest.TestCase):
         self.assertTrue(all(not font.missing('ABC') for font, _ in found))
 
     def test_unknown_names_get_the_default_of_their_kind(self):
-        from adf.fonts import similar_fonts
+        from xdf.fonts import similar_fonts
         found = similar_fonts('QqxzUnrelated', 'ABC')
         if not found:
             self.skipTest('No default font is installed')

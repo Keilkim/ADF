@@ -7,7 +7,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from adf.update_toast import UpdateToast, notification_screen
+from xdf.update_toast import UpdateToast, notification_screen
 
 
 def test_background_card_paints_an_opaque_brand_surface():
@@ -31,7 +31,7 @@ def test_tray_display_takes_priority_over_primary_display():
     tray = Mock()
     tray.geometry.return_value = QRect(-160, 1030, 24, 24)
     screen = Mock()
-    with patch('adf.update_toast.QGuiApplication') as gui:
+    with patch('xdf.update_toast.QGuiApplication') as gui:
         gui.screenAt.return_value = screen
         assert notification_screen(tray) is screen
         gui.screenAt.assert_called_once_with(tray.geometry().center())
@@ -47,8 +47,8 @@ def test_hidden_tray_uses_taskbar_origin_with_friendly_monitor_names_and_mixed_d
     taskbar.name.return_value = 'LG IPS FULLHD (2)'
     taskbar.geometry.return_value = QRect(-2560, 100, 1280, 720)
     taskbar.devicePixelRatio.return_value = 2.0
-    with patch('adf.update_toast.QGuiApplication') as gui, \
-            patch('adf.update_toast.windows_taskbar_origin', return_value=QPoint(-2560, 100)):
+    with patch('xdf.update_toast.QGuiApplication') as gui, \
+            patch('xdf.update_toast.windows_taskbar_origin', return_value=QPoint(-2560, 100)):
         gui.screens.return_value = [primary, taskbar]
         assert notification_screen(tray) is taskbar
         gui.screenAt.assert_not_called()
@@ -56,8 +56,8 @@ def test_hidden_tray_uses_taskbar_origin_with_friendly_monitor_names_and_mixed_d
 
 
 def test_missing_taskbar_falls_back_to_primary_display():
-    with patch('adf.update_toast.QGuiApplication') as gui, \
-            patch('adf.update_toast.windows_taskbar_origin', return_value=None):
+    with patch('xdf.update_toast.QGuiApplication') as gui, \
+            patch('xdf.update_toast.windows_taskbar_origin', return_value=None):
         assert notification_screen() is gui.primaryScreen.return_value
 
 
@@ -67,8 +67,8 @@ def test_windows_card_follows_taskbar_even_when_its_owner_is_on_another_display(
     owner.setGeometry(500, 100, 900, 700)
     screen = Mock()
     screen.availableGeometry.return_value = QRect(-1600, 0, 1600, 850)
-    with patch('adf.update_toast.sys.platform', 'win32'), \
-            patch('adf.update_toast.notification_screen', return_value=screen):
+    with patch('xdf.update_toast.sys.platform', 'win32'), \
+            patch('xdf.update_toast.notification_screen', return_value=screen):
         toast = UpdateToast(owner)
         try:
             toast.present('XDF 업데이트', '알림 위치 확인', '업데이트')

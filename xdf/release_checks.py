@@ -466,13 +466,13 @@ def check_help(window, folder, output):
         browser = dialog.source_browser
         item = browser.tree.findItems('main.py', Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive)[0]
         browser.tree.setCurrentItem(item)
-        assert 'from adf.app import main' in browser.preview.toPlainText()
+        assert 'from xdf.app import main' in browser.preview.toPlainText()
         saved = folder/'source-copy.py'
-        with patch('adf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(saved), '')):
+        with patch('xdf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(saved), '')):
             browser.save_button.click()
         assert saved.read_text(encoding='utf-8') == browser.preview.toPlainText()
         with zipfile.ZipFile(dialog.sources_path/dialog.source_files[0]) as archive:
-            assert __version__ in archive.read('ADF/adf/__init__.py').decode('utf-8')
+            assert __version__ in archive.read('xdf/xdf/__init__.py').decode('utf-8')
         with zipfile.ZipFile(dialog.sources_path/dialog.source_files[1]) as archive:
             # The archive leaves out ADF's version so that updates can reuse it.
             recorded = json.loads(archive.read('build-manifest.json'))['source_archives']

@@ -13,7 +13,7 @@ from PySide6.QtCore import QPoint, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf.app import MainWindow
+from xdf.app import MainWindow
 
 
 class FullscreenTests(unittest.TestCase):
@@ -22,11 +22,11 @@ class FullscreenTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
         cls.app.setStyle('Fusion')
-        from adf.theme import STYLE
+        from xdf.theme import STYLE
         cls.app.setStyleSheet(STYLE)
 
     def setUp(self):
-        animation = patch('adf.fullscreen.motion_enabled', return_value=True)
+        animation = patch('xdf.fullscreen.motion_enabled', return_value=True)
         animation.start()
         self.addCleanup(animation.stop)
         self.temp = tempfile.TemporaryDirectory(prefix='adf-fullscreen-')

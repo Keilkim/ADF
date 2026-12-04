@@ -16,7 +16,7 @@ import unicodedata
 def verify_copy(application):
     application = Path(application).resolve()
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(application)], check=True)
-    with tempfile.TemporaryDirectory(prefix='adf-install-copy-') as directory:
+    with tempfile.TemporaryDirectory(prefix='xdf-install-copy-') as directory:
         copied = Path(directory)/application.name
         subprocess.run(['ditto', str(application), str(copied)], check=True)
         renamed = 0

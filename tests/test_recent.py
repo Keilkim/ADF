@@ -10,9 +10,9 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton
 
-from adf.recent_widgets import GALLERY_GAP, HISTORY_KEY, PREVIEW_INSET, VIEW_KEY
-from adf.theme import ACCENT, WORKSPACE, apply_theme
-from adf.window_manager import WindowManager
+from xdf.recent_widgets import GALLERY_GAP, HISTORY_KEY, PREVIEW_INSET, VIEW_KEY
+from xdf.theme import ACCENT, WORKSPACE, apply_theme
+from xdf.window_manager import WindowManager
 
 
 def make_pdf(path):

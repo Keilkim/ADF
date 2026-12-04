@@ -2,7 +2,7 @@
 
     python -m pdf2hwpx input.pdf output.hwpx
 
-(as adf.pdf2hwpx inside this app). No AI is used; scanned pages need the
+(as xdf.pdf2hwpx inside this app). No AI is used; scanned pages need the
 Gemini backend through the Python API.
 """
 import argparse

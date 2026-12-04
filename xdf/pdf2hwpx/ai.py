@@ -1,7 +1,7 @@
 """Optional AI transcription backends: Gemini directly, or a relay server.
 
 Provider credentials never appear in source or request files. A developer may
-bundle an AES-GCM encrypted shared key (see adf/hwpx_credentials.py). Its
+bundle an AES-GCM encrypted shared key (see xdf/hwpx_credentials.py). Its
 decryption material ships with the app too, so this prevents plaintext
 exposure, not determined extraction.
 """

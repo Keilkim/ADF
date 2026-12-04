@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import zipfile
 
-from release_common import notice_dir, source_files, version, write_third_party_archive
+from release_common import SOURCE_ARCHIVE_ROOT, notice_dir, source_files, version, write_third_party_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = version(ROOT)
@@ -20,7 +20,7 @@ def main():
     third_party = DEST/f'ADF-ThirdParty-Sources-{VERSION}.zip'
     with zipfile.ZipFile(source, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, path in source_files(ROOT).items():
-            archive.write(path, 'ADF/'+name)
+            archive.write(path, f'{SOURCE_ARCHIVE_ROOT}/{name}')
     manifest_path = notice_dir(ROOT)/'build-manifest.json'
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     if manifest['version'] != VERSION:

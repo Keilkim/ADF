@@ -21,7 +21,7 @@ import pymupdf
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from adf.pdf2hwpx import convert_document, native_page  # noqa: E402
+from xdf.pdf2hwpx import convert_document, native_page  # noqa: E402
 
 RENDERER = Path(__file__).with_name('hancom_render.py')
 

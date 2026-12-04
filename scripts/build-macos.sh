@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/ADF.app and release/ADF-<version>-macOS.dmg for Apple Silicon Macs.
+# Build dist/XDF.app and release/XDF-<version>-macOS.dmg for Apple Silicon Macs.
 #   ADF_CODESIGN_IDENTITY  "Developer ID Application: ..." certificate in the keychain.
 #                          Without it the app is only ad hoc signed and Gatekeeper
 #                          blocks it on other Macs.
@@ -29,11 +29,12 @@ python=.venv/bin/python
 "$python" scripts/prepare-ocr.py
 "$python" scripts/collect-licenses.py
 "$python" scripts/package-sources.py
-ADF_CODESIGN_IDENTITY="$identity" "$python" -m PyInstaller --noconfirm --clean ADF.spec
+ADF_CODESIGN_IDENTITY="$identity" "$python" -m PyInstaller --noconfirm --clean XDF.spec
 version="$("$python" -c 'import sys; sys.path.insert(0, "scripts"); from pathlib import Path; from release_common import version; print(version(Path.cwd()))')"
-dmg="release/ADF-$version-macOS.dmg"
+app="dist/XDF.app"
+dmg="release/XDF-$version-macOS.dmg"
 mkdir -p release .tools/verification
-"$python" scripts/test-macos-copy.py dist/ADF.app --report ".tools/verification/copy-macos-$version.json"
+"$python" scripts/test-macos-copy.py "$app" --report ".tools/verification/copy-macos-$version.json"
 
 notarize() {
   local log=".tools/verification/notarization-$2-$version.json"
@@ -45,24 +46,24 @@ notarize() {
 }
 
 if [[ -n "$identity" ]]; then
-  codesign --verify --deep --strict dist/ADF.app
+  codesign --verify --deep --strict "$app"
   if [[ -n "$profile" ]]; then
-    ditto -c -k --keepParent dist/ADF.app build/ADF-notarization.zip
-    notarize build/ADF-notarization.zip app
-    xcrun stapler staple dist/ADF.app
+    ditto -c -k --keepParent "$app" build/XDF-notarization.zip
+    notarize build/XDF-notarization.zip app
+    xcrun stapler staple "$app"
   fi
 fi
-stage="$(mktemp -d "${TMPDIR:-/tmp}/adf-dmg.XXXXXX")"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/xdf-dmg.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
-ditto dist/ADF.app "$stage/ADF.app"
+ditto "$app" "$stage/XDF.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname ADF -srcfolder "$stage" -ov -format UDZO "$dmg"
+hdiutil create -volname XDF -srcfolder "$stage" -ov -format UDZO "$dmg"
 if [[ -n "$identity" ]]; then
   codesign --sign "$identity" --timestamp "$dmg"
   if [[ -n "$profile" ]]; then
     notarize "$dmg" dmg
     xcrun stapler staple "$dmg"
-    spctl --assess --type execute --verbose dist/ADF.app
+    spctl --assess --type execute --verbose "$app"
     spctl --assess --type open --context context:primary-signature --verbose "$dmg"
   fi
 fi

@@ -16,7 +16,8 @@ import unicodedata
 import zipfile
 
 from PyInstaller.archive.readers import CArchiveReader
-from release_common import notice_dir, platform_suffix, source_files, third_party_manifest
+from release_common import BUILD_NAME, SOURCE_ARCHIVE_ROOT, notice_dir, platform_suffix, source_files, third_party_manifest
+from release_common import version as source_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +40,8 @@ def application(version):
     """Bundle root, PyInstaller's sys._MEIPASS folder, executable and installer name."""
     if sys.platform == 'darwin':
         # Data lives in Contents/Resources and is linked into Contents/Frameworks.
-        app = ROOT/'dist/ADF.app'
-        return app, app/'Contents/Frameworks', app/'Contents/MacOS/ADF', f'ADF-{version}-macOS.dmg'
+        app = ROOT/'dist'/f'{BUILD_NAME}.app'
+        return app, app/'Contents/Frameworks', app/'Contents/MacOS'/BUILD_NAME, f'{BUILD_NAME}-{version}-macOS.dmg'
     return ROOT/'dist/ADF', ROOT/'dist/ADF/_internal', ROOT/'dist/ADF/ADF.exe', f'ADF-Setup-{version}.exe'
 
 
@@ -60,19 +61,19 @@ def required_macos(app):
 
 
 def verify():
-    version = re.search(r"__version__ = '([^']+)'", (ROOT/'adf/__init__.py').read_text(encoding='utf-8')).group(1)
+    version = source_version(ROOT)
     release = ROOT/'release'
     suffix = platform_suffix()
     files = source_files(ROOT)
-    with zipfile.ZipFile(release/f'ADF-Source-{version}{suffix}.zip') as archive:
+    with zipfile.ZipFile(release/f'{BUILD_NAME}-Source-{version}{suffix}.zip') as archive:
         assert archive.testzip() is None, 'Source archive CRC failure'
-        assert set(archive.namelist()) == {'ADF/'+name for name in files}, 'Source archive file list mismatch'
+        assert set(archive.namelist()) == {f'{SOURCE_ARCHIVE_ROOT}/{name}' for name in files}, 'Source archive file list mismatch'
         for name, path in files.items():
-            assert path.read_bytes() == archive.read('ADF/'+name), f'Unpackaged source change: {name}'
+            assert path.read_bytes() == archive.read(f'{SOURCE_ARCHIVE_ROOT}/{name}'), f'Unpackaged source change: {name}'
     bundle, internal, executable, installer = application(version)
-    for prefix in ('ADF-Source', 'ADF-ThirdParty-Sources'):
-        filename = f'{prefix}-{version}.zip'
-        assert digest(internal/'SOURCES'/filename) == digest(release/f'{prefix}-{version}{suffix}.zip'), f'Installed sources differ: {filename}'
+    for kind in ('Source', 'ThirdParty-Sources'):
+        filename = f'ADF-{kind}-{version}.zip'
+        assert digest(internal/'SOURCES'/filename) == digest(release/f'{BUILD_NAME}-{kind}-{version}{suffix}.zip'), f'Installed sources differ: {filename}'
     for line in (internal/'SOURCES/SHA256SUMS.txt').read_text(encoding='utf-8').splitlines():
         expected, name = line.split('  ', 1)
         assert digest(internal/'SOURCES'/name) == expected, f'Bundled source checksum mismatch: {name}'
@@ -81,7 +82,7 @@ def verify():
     pyz = container.open_embedded_archive(next(name for name, entry in container.toc.items() if entry[-1] == 'z'))
     count = 0
     for name, path in files.items():
-        if not name.startswith('adf/') or path.suffix != '.py':
+        if not name.startswith('xdf/') or path.suffix != '.py':
             continue
         module = name[:-3].replace('/', '.').removesuffix('.__init__')
         assert module in pyz.toc, f'Missing frozen module: {module}'
@@ -118,7 +119,7 @@ def verify():
             f'Bundled binaries need macOS {".".join(map(str, required))}; Info.plist declares {declared}'
         platform['minimum_macos'] = declared
         platform['finder_stable_filenames'] = True
-    with zipfile.ZipFile(release/f'ADF-ThirdParty-Sources-{version}{suffix}.zip') as archive:
+    with zipfile.ZipFile(release/f'{BUILD_NAME}-ThirdParty-Sources-{version}{suffix}.zip') as archive:
         assert archive.testzip() is None, 'Third-party archive CRC failure'
         assert archive.read('build-manifest.json') == third_party_manifest(manifest)
         for source in manifest['source_archives']:

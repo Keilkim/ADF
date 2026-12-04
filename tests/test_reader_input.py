@@ -11,9 +11,9 @@ from PySide6.QtGui import QNativeGestureEvent, QWheelEvent, QInputDevice, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf import pinch
-from adf.document import PdfDocument
-from adf.viewer import PdfView
+from xdf import pinch
+from xdf.document import PdfDocument
+from xdf.viewer import PdfView
 
 MOUSE = QPointingDevice('test mouse', 1, QInputDevice.DeviceType.Mouse,
                        QPointingDevice.PointerType.Generic, QInputDevice.Capability.Position, 1, 3)
@@ -275,7 +275,7 @@ def test_macos_trackpad_pinch_gesture_zooms(view):
 
 
 def test_compare_view_turns_pinch_fractions_into_zoom_steps(app):
-    from adf.compare_widgets import CompareView
+    from xdf.compare_widgets import CompareView
     view = CompareView()
     steps = []
     view.zoomRequested.connect(steps.append)
@@ -291,7 +291,7 @@ def test_compare_view_turns_pinch_fractions_into_zoom_steps(app):
 
 
 def test_compare_view_turns_back_on_the_first_opposite_notch(app):
-    from adf.compare_widgets import CompareView
+    from xdf.compare_widgets import CompareView
     view = CompareView()
     steps = []
     view.zoomRequested.connect(steps.append)

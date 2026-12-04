@@ -6,8 +6,8 @@ import zipfile
 import pymupdf
 import pytest
 
-from adf.pdf2hwpx import convert_document, native_page
-from adf.pdf2hwpx.captions import attach_captions, caption_kind, detach_captions, names_several
+from xdf.pdf2hwpx import convert_document, native_page
+from xdf.pdf2hwpx.captions import attach_captions, caption_kind, detach_captions, names_several
 
 MALGUN = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'malgun.ttf'
 needs_korean_font = pytest.mark.skipif(not MALGUN.is_file(), reason='needs a Korean font')

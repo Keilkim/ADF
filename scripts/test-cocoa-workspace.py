@@ -4,6 +4,7 @@ import os
 import sys
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -20,6 +21,10 @@ def main():
         # WindowServer delivers real cursor transitions asynchronously on macOS.
         # Wait before the tests sample hover pixels or move to the next control.
         point = pos if pos is not None else widget.rect().center()
+        if app.mouseButtons() & Qt.MouseButton.LeftButton:
+            # A drop can schedule deletion of its source window before release.
+            original_move(widget, point, delay)
+            return
         window = widget.window()
         window.raise_()
         window.activateWindow()

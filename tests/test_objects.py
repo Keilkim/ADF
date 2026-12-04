@@ -5,8 +5,8 @@ import tempfile
 import unittest
 import pymupdf
 from PIL import Image
-from adf.document import PdfDocument
-from adf.pdf_objects import (delete_object, edit_object, object_layer, operations, page_objects, path_parts,
+from xdf.document import PdfDocument
+from xdf.pdf_objects import (delete_object, edit_object, object_layer, operations, page_objects, path_parts,
     reshape_path, scan_page, style_object, transform_object)
 
 

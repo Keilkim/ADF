@@ -19,8 +19,8 @@ from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from adf import single_instance
-from adf.single_instance import (InstanceServer, decode_frame, encode_frame, forwardable, parse_arguments,
+from xdf import single_instance
+from xdf.single_instance import (InstanceServer, decode_frame, encode_frame, forwardable, parse_arguments,
                                  valid_request)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +42,7 @@ def make_pdf(path, pages=1):
 CLIENT_SCRIPT = textwrap.dedent('''
     import json, os, struct, sys
     sys.path.insert(0, {root!r})
-    from adf import single_instance
+    from xdf import single_instance
     mode, arguments = sys.argv[1], json.loads(sys.argv[2])
     if mode == 'send':
         result = single_instance.send_request(*arguments)
@@ -63,7 +63,7 @@ CLIENT_SCRIPT = textwrap.dedent('''
         from PySide6.QtCore import QSettings
         from unittest.mock import patch
         key, argv, ini = arguments
-        with patch('adf.single_instance.allow_foreground') as foreground:
+        with patch('xdf.single_instance.allow_foreground') as foreground:
             result = [single_instance.startup(argv, key, QSettings(ini, QSettings.Format.IniFormat)),
                       foreground.call_count, single_instance.is_primary()]
     print(json.dumps(result))
@@ -180,7 +180,7 @@ class ProtocolTests(unittest.TestCase):
             settings.setValue(single_instance.SETTING, True)
         with patch.dict(os.environ, {'XDF_NO_SINGLE_INSTANCE': '1'}):
             self.assertFalse(forwardable(['a.pdf'], settings))
-        with patch('adf.single_instance.sys.platform', 'darwin'):
+        with patch('xdf.single_instance.sys.platform', 'darwin'):
             self.assertFalse(forwardable(['a.pdf'], settings), 'macOS sends FileOpen events instead')
 
     def test_instance_key_is_short_and_stable(self):
@@ -245,7 +245,7 @@ class ServerTests(unittest.TestCase):
     def test_forwarder_gives_up_after_the_retry_window_while_the_mutex_is_held(self):
         key = unique_key()
         self.addCleanup(single_instance.release_primary)
-        with HeldMutex(key) as holder, patch('adf.single_instance.RETRY_WINDOW', 0.5):
+        with HeldMutex(key) as holder, patch('xdf.single_instance.RETRY_WINDOW', 0.5):
             primary, handle = single_instance.claim_primary(key)
             self.assertFalse(primary)
             started = time.monotonic()
@@ -289,9 +289,9 @@ class RequestTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        from adf.app import MainWindow
-        from adf.window_manager import WindowManager
-        for target, value in [('adf.fullscreen.motion_enabled', False), ('adf.agent.running', False)]:
+        from xdf.app import MainWindow
+        from xdf.window_manager import WindowManager
+        for target, value in [('xdf.fullscreen.motion_enabled', False), ('xdf.agent.running', False)]:
             patcher = patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -311,8 +311,8 @@ class RequestTests(unittest.TestCase):
         self.app.processEvents()
 
     def tearDown(self):
-        from adf.app import MainWindow
-        from adf.tabs import DocumentHost
+        from xdf.app import MainWindow
+        from xdf.tabs import DocumentHost
         with patch.object(MainWindow, 'maybe_save', return_value=True), \
                 patch.object(DocumentHost, 'ask_dirty_tabs', return_value='discard'):
             for host in list(self.manager.hosts):
@@ -416,7 +416,7 @@ class RequestTests(unittest.TestCase):
         self.wait_for(lambda: self.opened() == sorted(self.paths[1:3]))
 
     def test_an_empty_request_brings_xdf_forward_and_help_and_update_now_reach_a_tab(self):
-        from adf.app import MainWindow
+        from xdf.app import MainWindow
         self.host.showMinimized()
         self.app.processEvents()
         with patch.object(MainWindow, 'show_help') as show_help:
@@ -469,13 +469,13 @@ PRIMARY_SCRIPT = textwrap.dedent('''
     # A primary that hangs must not hang the test run.
     threading.Timer(60, lambda: os._exit(5)).start()
     from PySide6.QtCore import QSettings
-    from adf import single_instance
+    from xdf import single_instance
     settings = QSettings({ini!r}, QSettings.Format.IniFormat)
     if single_instance.startup(files, settings=settings):
         os._exit(3)
     from PySide6.QtCore import QTimer
-    from adf.app import ADFApplication
-    from adf.window_manager import WindowManager
+    from xdf.app import ADFApplication
+    from xdf.window_manager import WindowManager
     app = ADFApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)
     manager = WindowManager(smoke=True, settings=settings)

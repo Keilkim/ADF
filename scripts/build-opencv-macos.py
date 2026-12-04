@@ -10,6 +10,7 @@ downloads and non-system libraries. The build record is added to the macOS
 build manifest.
 """
 import hashlib
+from importlib.metadata import version as installed_version
 import json
 import os
 from pathlib import Path
@@ -20,11 +21,15 @@ import tempfile
 import urllib.request
 import zipfile
 
+from packaging.version import Version
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/'.tools/opencv-macos'
 RECORD = OUTPUT/'build.json'
 PACKAGE = 'opencv-python'
 DEPLOYMENT_TARGET = '14.0'
+# This version of OpenCV calls scikit-build's CMaker, which was removed in 1.0.
+BUILD_REQUIREMENTS = ['scikit-build==0.19.1']
 CMAKE_ARGS = [
     # BUILD_LIST also builds the modules these require.
     '-DBUILD_LIST=core,imgproc,geometry,imgcodecs,features,calib,python_bindings_generator,python3',
@@ -96,11 +101,15 @@ def build(version, archive):
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for old in OUTPUT.glob('*.whl'):
         old.unlink()
-    with tempfile.TemporaryDirectory(prefix='adf-opencv-') as directory:
+    with tempfile.TemporaryDirectory(prefix='xdf-opencv-') as directory:
         downloads = Path(directory)/'downloads'
         downloads.mkdir()
+        constraints = Path(directory)/'build-constraints.txt'
+        constraints.write_text('\n'.join(BUILD_REQUIREMENTS) + '\n', encoding='utf-8')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CMAKE_', 'PKG_CONFIG', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS'))}
+        constraint_var = 'PIP_BUILD_CONSTRAINT' if Version(installed_version('pip')) >= Version('25.3') else 'PIP_CONSTRAINT'
+        env[constraint_var] = str(constraints)
         # Only Apple's compilers and system libraries are visible to the build.
         env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', MACOSX_DEPLOYMENT_TARGET=DEPLOYMENT_TARGET,
                    CMAKE_ARGS=' '.join(CMAKE_ARGS), CMAKE_BUILD_PARALLEL_LEVEL=str(os.cpu_count() or 4),
@@ -123,7 +132,7 @@ def main():
     version = pinned_version()
     archive = source_archive(version)
     expected = dict(package=PACKAGE, version=version, source=archive.name, source_sha256=digest(archive),
-                    cmake_args=CMAKE_ARGS, deployment_target=DEPLOYMENT_TARGET)
+                    cmake_args=CMAKE_ARGS, deployment_target=DEPLOYMENT_TARGET, build_requirements=BUILD_REQUIREMENTS)
     record = json.loads(RECORD.read_text(encoding='utf-8')) if RECORD.is_file() else {}
     wheel = OUTPUT/record.get('wheel', '-')
     if {key: record.get(key) for key in expected} != expected or not wheel.is_file() or digest(wheel) != record.get('wheel_sha256'):

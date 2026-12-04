@@ -10,7 +10,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 . "$PSScriptRoot\installer-test-support.ps1"
 
 if (-not $Patch) {
-    $version = [regex]::Match((Get-Content -LiteralPath (Join-Path $repoRoot 'adf\__init__.py') -Raw), "__version__ = '([^']+)'").Groups[1].Value
+    $version = [regex]::Match((Get-Content -LiteralPath (Join-Path $repoRoot 'xdf\__init__.py') -Raw), "__version__ = '([^']+)'").Groups[1].Value
     $releaseRoot = Join-Path $repoRoot 'release'
     $bases = Join-Path $repoRoot '.tools\update-bases'
     New-Item -ItemType Directory -Path $bases -Force | Out-Null
@@ -89,7 +89,7 @@ try {
     [IO.File]::WriteAllText($document, "%PDF-1.4`n%%EOF`n")
     if ((Invoke-Installer $BaseSetup (@("/ADFACKNOTICE=$base") + $common + ('/LOG="{0}"' -f (Join-Path $logRoot "update-$base-base.log")))) -ne 0) { throw "ADF $base did not install." }
     $report.base_installed = $true
-    # The arguments of adf/updates.py installer_arguments, quoted the way Qt quotes them.
+    # The arguments of xdf/updates.py installer_arguments, quoted the way Qt quotes them.
     $executable = Join-Path $installRoot 'ADF.exe'
     $arguments = @("/ADFACKNOTICE=$version") + $common + @(('"/ADFRELAUNCH={0}"' -f $executable), ('"/ADFOPEN={0}"' -f $document),
         ('/LOG="{0}"' -f (Join-Path $logRoot "update-$base-to-$version.log")))

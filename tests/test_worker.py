@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 import pymupdf
 
-from adf.app import _kill_worker_process_tree, _publish_worker_outputs, _restrict_worker_directory
-from adf.document import PdfDocument
+from xdf.app import _kill_worker_process_tree, _publish_worker_outputs, _restrict_worker_directory
+from xdf.document import PdfDocument
 
 
 class WorkerTests(unittest.TestCase):
@@ -250,8 +250,8 @@ class WorkerTests(unittest.TestCase):
                 parent.wait(timeout=5)
                 return subprocess.CompletedProcess(args[0],128)
 
-            with patch('adf.windows_process.ctypes.WinDLL',return_value=Kernel()), \
-                    patch('adf.windows_process.subprocess.run',side_effect=miss_exited_root):
+            with patch('xdf.windows_process.ctypes.WinDLL',return_value=Kernel()), \
+                    patch('xdf.windows_process.subprocess.run',side_effect=miss_exited_root):
                 _kill_worker_process_tree(parent.pid)
             self.assertEqual(kernel.WaitForSingleObject(child,0),0)
             self.assertIsNone(sibling.poll(), 'Unrelated process was terminated')
@@ -278,7 +278,7 @@ class WorkerTests(unittest.TestCase):
             if calls==2:
                 raise OSError('simulated destination error')
             return actual_link(source,target)
-        with patch('adf.app.os.link',side_effect=fail_second):
+        with patch('xdf.app.os.link',side_effect=fail_second):
             with self.assertRaises(OSError):
                 _publish_worker_outputs(payload['pending_outputs'],request.parent)
         self.assertEqual(list(self.output.iterdir()),[])

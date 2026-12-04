@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
-from adf.skeleton import (PERIOD_MS, SKELETON_BASE, SKELETON_HIGHLIGHT, LoadingSkeleton, ShimmerClock,
+from xdf.skeleton import (PERIOD_MS, SKELETON_BASE, SKELETON_HIGHLIGHT, LoadingSkeleton, ShimmerClock,
                           paint_skeleton)
 
 
@@ -86,7 +86,7 @@ class SkeletonTests(unittest.TestCase):
         self.assertEqual([d['stage'] for d in seen], ['파일 읽기', 'PDF 구조 확인'])
 
     def test_reduced_motion_never_starts_the_clock(self):
-        with patch('adf.fullscreen.motion_enabled', return_value=False):
+        with patch('xdf.fullscreen.motion_enabled', return_value=False):
             widget = self.skeleton()
             widget.show()
             QTest.qWait(80)
@@ -99,7 +99,7 @@ class SkeletonTests(unittest.TestCase):
             self.assertIsNone(widget.strip.graphicsEffect())
 
     def test_clock_stops_when_subscribers_leave(self):
-        with patch('adf.fullscreen.motion_enabled', return_value=True):
+        with patch('xdf.fullscreen.motion_enabled', return_value=True):
             first, second = QWidget(), QWidget()
             self.clock.subscribe(first)
             self.clock.subscribe(second)
@@ -124,7 +124,7 @@ class SkeletonTests(unittest.TestCase):
             self.assertFalse(self.clock.timer.isActive())
 
     def test_scroll_area_subscribers_repaint_their_viewport(self):
-        with patch('adf.fullscreen.motion_enabled', return_value=True):
+        with patch('xdf.fullscreen.motion_enabled', return_value=True):
             area = QScrollArea()
             self.addCleanup(area.deleteLater)
             with patch.object(area.viewport(), 'update') as update:

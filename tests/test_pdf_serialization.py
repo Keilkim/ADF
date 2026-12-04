@@ -8,7 +8,7 @@ import unittest
 from PIL import Image
 import pymupdf
 
-from adf.document import PdfDocument, compress_pdf, merge_pdfs, split_pdf
+from xdf.document import PdfDocument, compress_pdf, merge_pdfs, split_pdf
 
 
 LABELS = ["First page", "Second page", "Third page"]

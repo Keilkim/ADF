@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 root = Path(SPECPATH)
 sys.path.insert(0, str(root / 'scripts'))
-from release_common import macos_bundle_entries, notice_dir, version
+from release_common import BUILD_NAME, macos_bundle_entries, notice_dir, version
 notices = notice_dir(root)
 if not (notices / 'build-manifest.json').is_file():
     raise RuntimeError('Run scripts/collect-licenses.py before building the application.')
@@ -37,7 +37,7 @@ for package in ('PyMuPDF', 'PySide6', 'shiboken6', 'Pillow', 'fonttools'):
 datas += collect_data_files('pymupdf')
 datas += collect_data_files('hwpx')
 # Widths Hancom draws its own fonts with, measured once (scripts/pdf2hwpx/hancom_widths.py).
-datas.append((str(root / 'adf' / 'pdf2hwpx' / 'hancom_widths.json'), 'adf/pdf2hwpx'))
+datas.append((str(root / 'xdf' / 'pdf2hwpx' / 'hancom_widths.json'), 'xdf/pdf2hwpx'))
 for package in ('python-hwpx', 'lxml', 'cryptography'):
     datas += copy_metadata(package)
 # This private bundle conceals plaintext; recipients can reverse its encryption.
@@ -54,7 +54,7 @@ a = Analysis(
                    'rapidocr.main', 'rapidocr.inference_engine.onnxruntime.main',
                    'rapid_layout.inference_engine.onnxruntime.main',
                    'rapid_table.inference_engine.onnxruntime.main'] + collect_submodules('fontTools.ttLib.tables')
-                   + collect_submodules('adf.pdf2hwpx'),
+                   + collect_submodules('xdf.pdf2hwpx'),
     hookspath=[], hooksconfig={}, runtime_hooks=[],
     excludes=['PyQt5', 'PyQt6', 'PySide2', 'tkinter', 'matplotlib', 'IPython', 'pytest',
               'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtQml',
@@ -92,17 +92,17 @@ pyz = PYZ(a.pure)
 # macOS signs every bundled binary with the hardened runtime when a Developer ID is given, ad hoc otherwise.
 codesign_identity = (os.environ.get('ADF_CODESIGN_IDENTITY') or None) if sys.platform == 'darwin' else None
 exe = EXE(
-    pyz, a.scripts, [], exclude_binaries=True, name='ADF', debug=False,
+    pyz, a.scripts, [], exclude_binaries=True, name=BUILD_NAME, debug=False,
     bootloader_ignore_signals=False, strip=False, upx=False,
     console=False, disable_windowed_traceback=False,
     argv_emulation=False, target_arch=None, codesign_identity=codesign_identity,
-    entitlements_file=str(root / 'installer' / 'adf.entitlements') if codesign_identity else None,
+    entitlements_file=str(root / 'installer' / 'xdf.entitlements') if codesign_identity else None,
     icon=str(root / 'assets' / ('xdf.icns' if sys.platform == 'darwin' else 'xdf.ico')),
     version=str(root / 'installer' / 'version-info.txt') if sys.platform == 'win32' else None,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='ADF')
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=BUILD_NAME)
 if sys.platform == 'darwin':
-    app = BUNDLE(coll, name='ADF.app', icon=str(root / 'assets' / 'xdf.icns'),
+    app = BUNDLE(coll, name=f'{BUILD_NAME}.app', icon=str(root / 'assets' / 'xdf.icns'),
                  bundle_identifier='io.github.keilkim.adf',
                  info_plist={
                      'CFBundleName': 'XDF', 'CFBundleDisplayName': 'XDF',

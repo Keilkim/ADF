@@ -18,11 +18,11 @@ import pymupdf
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from PySide6.QtTest import QTest
 
-from adf.app import MainWindow
-from adf.document import merge_pdfs
-from adf.shell_request import read_shell_request
-from adf.theme import STYLE
-from adf.tool_window import ToolWindowController
+from xdf.app import MainWindow
+from xdf.document import merge_pdfs
+from xdf.shell_request import read_shell_request
+from xdf.theme import STYLE
+from xdf.tool_window import ToolWindowController
 
 
 class ShellToolTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class ShellToolTests(unittest.TestCase):
         return path
 
     def read_request(self, path):
-        with patch('adf.shell_request.request_directory', return_value=self.requests):
+        with patch('xdf.shell_request.request_directory', return_value=self.requests):
             return read_shell_request(path)
 
     def start(self, operation, files):
@@ -115,7 +115,7 @@ class ShellToolTests(unittest.TestCase):
             self.read_request(path)
         self.assertFalse(path.exists())
         path = self.request('merge', [self.first, self.second])
-        with patch('adf.shell_request.MAX_REQUEST_BYTES', 12):
+        with patch('xdf.shell_request.MAX_REQUEST_BYTES', 12):
             with self.assertRaises(ValueError):
                 self.read_request(path)
         self.assertTrue(path.exists())

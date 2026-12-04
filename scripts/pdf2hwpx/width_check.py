@@ -22,8 +22,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from hwpx import HwpxDocument  # noqa: E402
 
-from adf.pdf2hwpx.hwpx_writer import _sync_manifest, add_runs  # noqa: E402
-from adf.pdf2hwpx.pdf_reader import line_width  # noqa: E402
+from xdf.pdf2hwpx.hwpx_writer import _sync_manifest, add_runs  # noqa: E402
+from xdf.pdf2hwpx.pdf_reader import line_width  # noqa: E402
 
 RENDERER = Path(__file__).with_name('hancom_render.py')
 SIZE, DPI = 20, 192

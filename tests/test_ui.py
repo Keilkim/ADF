@@ -22,8 +22,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMenu, QMessageBox
 from PySide6.QtPrintSupport import QPrinter
 
-from adf.app import MainWindow
-from adf.dialogs import (
+from xdf.app import MainWindow
+from xdf.dialogs import (
     CompressionDialog, MergeDialog, MergePageRangeDialog, NumberingDialog, PagePickerDialog,
     SplitDialog, TextEditDialog, PrintOptionsDialog,
 )
@@ -41,7 +41,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             for family, filename in [('Segoe UI', 'segoeui.ttf'), ('Malgun Gothic', 'malgun.ttf')]:
                 if family not in QFontDatabase.families():
                     QFontDatabase.addApplicationFont(str(Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts'/filename))
-        from adf.theme import apply_theme
+        from xdf.theme import apply_theme
         apply_theme(cls.app)
 
     def setUp(self):
@@ -195,7 +195,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 page = self.window.document.doc[0]
                 area = pymupdf.Rect(35, 40, 260, 70)*page.rotation_matrix
                 points = [view.mapFromScene(view.pages[0].mapToScene(QPointF(*p))) for p in (area.top_left, area.bottom_right)]
-                with patch('adf.selection_widgets.motion_enabled', return_value=True):
+                with patch('xdf.selection_widgets.motion_enabled', return_value=True):
                     QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=points[0])
                     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=points[1])
                 selection = view.selection_item
@@ -220,14 +220,14 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.window.change_pointer('region_tool')
         self.app.processEvents()
         points = [view.mapFromScene(view.pages[0].mapToScene(QPointF(x, y))) for x, y in ((30, 30), (260, 150))]
-        with patch('adf.selection_widgets.motion_enabled', return_value=False):
+        with patch('xdf.selection_widgets.motion_enabled', return_value=False):
             QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=points[0])
             QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=points[1])
         selection = view.selection_item
         self.assertTrue(selection.finished)
         self.assertTrue(selection.text_path.isEmpty())
         self.assertFalse(selection.timer.isActive())
-        with patch('adf.selection_widgets.motion_enabled', return_value=True):
+        with patch('xdf.selection_widgets.motion_enabled', return_value=True):
             QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=points[0])
             QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=points[1])
         selection = view.selection_item
@@ -304,7 +304,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             doc.new_page(width=360, height=480).insert_image((80, 180, 240, 260), stream=picture.getvalue())
             doc.save(source, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw='reader',
                      owner_pw='owner', permissions=pymupdf.PDF_PERM_PRINT)
-        with patch('adf.app.QInputDialog.getText', return_value=('reader', True)):
+        with patch('xdf.app.QInputDialog.getText', return_value=('reader', True)):
             self.assertTrue(self.window.open_path(source))
         view = self.window.view
         view.set_mode('single')
@@ -336,7 +336,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 page.draw_line((120, 65), (120, 150), color=(0, 0, 0))
                 page.insert_image((55, 75, 85, 100), stream=picture.getvalue())
                 page.draw_polyline([(130, 140), (155, 115), (190, 125), (210, 80)], color=(0, 0, 1), width=3)
-                from adf.ink import write_ink
+                from xdf.ink import write_ink
                 write_ink(page, [[(60, 125), (100, 135)]], '#27824b', 3)
                 page.set_rotation(rotation)
             doc.save(source)
@@ -357,7 +357,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
                 copied = QApplication.clipboard().image()
                 self.assertFalse(copied.isNull())
-                from adf.viewer import page_raster
+                from xdf.viewer import page_raster
                 selected = view.selected_region()
                 expected, _ = page_raster(page, 3, selected[1])
                 self.assertEqual(copied, expected.toImage())
@@ -1194,7 +1194,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertFalse(self.window.document.dirty)
 
     def test_packaged_toolbox_and_shape_checks_match_current_ui(self):
-        from adf.release_checks import check_toolbox_controls
+        from xdf.release_checks import check_toolbox_controls
         result = check_toolbox_controls(self.window, self.root, self.root/'installed-checks.json')
         self.assertTrue(all(result.values()))
         self.assertTrue(result['shape_mouse_node_edit'])
@@ -1244,7 +1244,7 @@ class DesktopWorkflowTests(unittest.TestCase):
 
     def test_toolbox_migrates_to_upper_right_and_remembers_later_manual_moves(self):
         from PySide6.QtCore import QSettings
-        from adf.toolbox_widgets import FloatingToolbox
+        from xdf.toolbox_widgets import FloatingToolbox
         settings = QSettings(str(self.root/'toolbox.ini'),QSettings.Format.IniFormat)
         settings.setValue('toolbox_side','left')
         settings.setValue('toolbox_height',.5)
@@ -1264,7 +1264,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(again.fraction,toolbox.fraction)
 
     def test_number_editor_includes_removal_and_cancellation_leaves_document_intact(self):
-        from adf.dialogs import MarkRemoveDialog
+        from xdf.dialogs import MarkRemoveDialog
         self.assertTrue(self.window.edit(lambda: self.window.document.number_pages(range(6))))
         dialog = NumberingDialog(self.window.document,parent=self.window)
         self.assertEqual(dialog.windowTitle(),'페이지 번호 및 머리말 편집')
@@ -1285,11 +1285,11 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(self.window.document.numbered_pages(),list(range(6)))
 
     def test_remove_numbers_only_removes_numbers_adf_added(self):
-        with patch('adf.app.QMessageBox.information') as information:
+        with patch('xdf.app.QMessageBox.information') as information:
             self.window.remove_numbers()
         information.assert_called_once()
         self.assertTrue(self.window.edit(lambda: self.window.document.number_pages(list(range(6)), prefix='p.')))
-        from adf.dialogs import MarkRemoveDialog
+        from xdf.dialogs import MarkRemoveDialog
         with patch.object(MarkRemoveDialog, 'exec', lambda dialog: 1):
             self.window.remove_numbers()
         for index in range(6):
@@ -1302,7 +1302,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assert_source_unchanged()
 
     def test_remove_dialog_can_keep_the_header_and_remove_only_the_number(self):
-        from adf.dialogs import MarkRemoveDialog
+        from xdf.dialogs import MarkRemoveDialog
         document = self.window.document
         self.assertTrue(self.window.edit(lambda: document.number_pages(range(6), kind='text', label='Plan',
                                                                        position='top-center')))
@@ -1464,8 +1464,8 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original_bytes)
 
     def test_korean_pdf_font_name_matches_family_for_multiline_edits(self):
-        from adf.dialogs import resolve_font_file
-        from adf.text_groups import text_group_at
+        from xdf.dialogs import resolve_font_file
+        from xdf.text_groups import text_group_at
         fontfile = resolve_font_file('Malgun Gothic')
         if not fontfile:
             self.skipTest('Malgun Gothic is not installed on this platform')
@@ -1488,7 +1488,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertIn('줄바꿈도 유지합니다.', ' '.join(result.split()))
 
     def test_text_writing_tool_adds_text_without_removing_page_content(self):
-        from adf.text_groups import new_text_box
+        from xdf.text_groups import new_text_box
         self.window.actions['text_add'].trigger()
         self.assertTrue(self.window.view.text_mode and self.window.view.text_add_mode)
         self.assertFalse(self.window.actions['text'].isChecked())
@@ -1539,7 +1539,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assert_source_unchanged()
 
     def test_inline_click_type_ime_font_and_final_save_on_lightweight_pdf(self):
-        from adf.text_groups import text_group_at
+        from xdf.text_groups import text_group_at
         from PySide6.QtGui import QColor, QFont
         korean_font = 'Malgun Gothic' if sys.platform == 'win32' else 'Apple SD Gothic Neo'
         self.window.set_view_mode('single')
@@ -1641,7 +1641,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual([mode for mode, button in self.window.view_buttons.items() if button.isChecked()], ['single'])
 
     def test_only_enabled_reader_icons_change_on_hover(self):
-        from adf.brand import ACCENT
+        from xdf.brand import ACCENT
         from PySide6.QtGui import QColor
 
         self.window.set_view_mode('continuous')
@@ -1713,7 +1713,7 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_notices_float_above_the_page_bar_and_expire(self):
         window = self.window
         nav_top = window.page_nav.mapTo(window, QPoint(0, 0)).y()
-        with patch('adf.notice.DEFAULT_TIMEOUT', 50):
+        with patch('xdf.notice.DEFAULT_TIMEOUT', 50):
             window.notice.showMessage('안내 문구')
             self.assertTrue(window.notice.isVisible())
             self.assertEqual(window.notice.currentMessage(), '안내 문구')
@@ -1873,7 +1873,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assert_source_unchanged()
 
     def test_thumbnails_move_pages_between_document_windows(self):
-        from adf.viewer import PAGES_MIME
+        from xdf.viewer import PAGES_MIME
         other_path = self.root / 'other.pdf'
         with pymupdf.open() as doc:
             for index in range(2):
@@ -1902,7 +1902,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 target.dropEvent(drop)
                 dropped.append(drop.isAccepted())
                 return Qt.DropAction.MoveAction if drop.isAccepted() else Qt.DropAction.IgnoreAction
-            with patch('adf.viewer.QDrag.exec', deliver):
+            with patch('xdf.viewer.QDrag.exec', deliver):
                 thumbs.startDrag(Qt.DropAction.MoveAction)
             self.assertEqual(dropped, [True])
             self.assertEqual([page.get_text().splitlines()[0] for page in other.document.doc],
@@ -1971,7 +1971,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assert_source_unchanged()
 
     def test_middle_clipboard_page_after_image_and_pending_text_edit_round_trips(self):
-        from adf.text_groups import text_group_at
+        from xdf.text_groups import text_group_at
 
         png = self.root / 'clipboard-middle.png'
         Image.new('RGBA', (80, 100), (255, 0, 0, 128)).save(png)
@@ -2002,7 +2002,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         # paragraph edit before inserting between the second and third pages.
         self.window.thumbnails.set_hover_slot(2)
         with patch.object(QApplication, 'clipboard', return_value=clipboard), \
-             patch('adf.app.QMenu', ClipboardMenu):
+             patch('xdf.app.QMenu', ClipboardMenu):
             self.window.thumbnails.request_insertion()
         self.assertEqual(self.window.document.page_count, 7)
         self.assertEqual(self.window.current, 2)
@@ -2180,7 +2180,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted
 
         with patch.object(PrintOptionsDialog, 'exec', select_pages), \
-             patch("adf.app.QPrintDialog.exec", accept_pdf_printer), \
+             patch("xdf.app.QPrintDialog.exec", accept_pdf_printer), \
              patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=[]):
             self.window.print_document()
         with pymupdf.open(output) as printed:

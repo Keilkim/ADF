@@ -44,7 +44,9 @@ jobs:
           sha=$(git -C automation rev-parse --verify "refs/tags/${TAG}^{commit}")
           git -C automation merge-base --is-ancestor "$sha" HEAD
           git -C automation worktree add --detach "$GITHUB_WORKSPACE/source" "$sha"
-          actual=$(cd source && python3 -c 'from adf import __version__; print(__version__)')
+          package=xdf
+          if [[ ! -d source/xdf ]]; then package=adf; fi
+          actual=$(cd source && python3 -c "from $package import __version__; print(__version__)")
           [[ "v$actual" == "$TAG" ]]
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
 
@@ -81,16 +83,18 @@ jobs:
       - name: Verify the notarized disk image and its installed app
         working-directory: source
         run: |
-          dmg="release/ADF-${TAG#v}-macOS.dmg"
+          name=XDF
+          if [[ ! -d xdf ]]; then name=ADF; fi
+          dmg="release/$name-${TAG#v}-macOS.dmg"
           xcrun stapler validate "$dmg"
           mountpoint=$(mktemp -d "$RUNNER_TEMP/xdf-volume.XXXXXXXX")
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
-          app="$mountpoint/ADF.app"
+          app="$mountpoint/$name.app"
           xcrun stapler validate "$app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose "$app"
-          binary="$app/Contents/MacOS/ADF"
+          binary="$app/Contents/MacOS/$name"
           mkdir -p .tools/verification/smoke-macos
           "$binary" --smoke-test "$PWD/.tools/verification/smoke-macos/smoke.json"
           .venv/bin/python scripts/test-frozen-worker.py "$binary" --report .tools/verification/worker-macos.json

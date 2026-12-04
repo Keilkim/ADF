@@ -4,7 +4,7 @@ AI 없이 PDF의 글자 위치·글꼴·선을 측정해, 한글에서 원본과
 열리면서도 문단 단위로 고칠 수 있는 HWPX를 만든다. 스캔 PDF만 선택적으로 AI(Gemini)를 쓴다.
 
 ```python
-from adf.pdf2hwpx import convert_document          # 이 앱 안에서
+from xdf.pdf2hwpx import convert_document          # 이 앱 안에서
 result = convert_document('in.pdf', 'out.hwpx')   # {'pages', 'paragraphs', 'tables', 'figures', 'warnings', ...}
 ```
 

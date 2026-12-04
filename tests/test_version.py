@@ -2,14 +2,14 @@
 from pathlib import Path
 import re
 
-from adf import __version__
+from xdf import __version__
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_windows_package_versions_match_application():
-    installer = (ROOT / 'installer/adf.iss').read_text(encoding='utf-8-sig')
+    installer = (ROOT / 'installer/xdf.iss').read_text(encoding='utf-8-sig')
     assert re.search(r'#define AppVersion "([^"]+)"', installer).group(1) == __version__
     resource = (ROOT / 'installer/version-info.txt').read_text(encoding='utf-8-sig')
     expected = tuple(map(int, __version__.split('.'))) + (0,)
@@ -18,7 +18,7 @@ def test_windows_package_versions_match_application():
         assert tuple(map(int, actual.split(','))) == expected, field
     for field in ('FileVersion', 'ProductVersion'):
         assert re.search(rf"StringStruct\('{field}', '([^']+)'\)", resource).group(1) == __version__
-    native = (ROOT / 'native-shell/adf_shell.rc').read_text(encoding='utf-8')
+    native = (ROOT / 'native-shell/xdf_shell.rc').read_text(encoding='utf-8')
     for field in ('FILEVERSION', 'PRODUCTVERSION'):
         actual = re.search(rf'\b{field}\s+([\d,]+)', native).group(1)
         assert tuple(map(int, actual.split(','))) == expected, field

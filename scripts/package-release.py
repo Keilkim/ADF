@@ -4,7 +4,7 @@ import hashlib
 import shutil
 import sys
 import zipfile
-from release_common import platform_suffix, source_files, version
+from release_common import BUILD_NAME, SOURCE_ARCHIVE_ROOT, platform_suffix, source_files, version
 
 ROOT = Path(__file__).resolve().parents[1]
 release = ROOT / "release"
@@ -14,14 +14,14 @@ SUFFIX = platform_suffix()
 installer = release / f'ADF-Setup-{VERSION}.exe'
 shutil.copyfile(ROOT / 'docs' / '사용안내.html', release / f'사용안내-{VERSION}.html')
 # Bundled names stay the same on every platform; release names carry the platform.
-archives = {f"{prefix}-{VERSION}.zip": release / f"{prefix}-{VERSION}{SUFFIX}.zip"
-            for prefix in ("ADF-Source", "ADF-ThirdParty-Sources")}
+archives = {f"ADF-{kind}-{VERSION}.zip": release / f"{BUILD_NAME}-{kind}-{VERSION}{SUFFIX}.zip"
+            for kind in ("Source", "ThirdParty-Sources")}
 bundled = ROOT/'dist/ADF/_internal/SOURCES' if sys.platform == 'win32' else ROOT/'build/source-bundle'
 with zipfile.ZipFile(bundled/f"ADF-Source-{VERSION}.zip") as archive:
     files = source_files(ROOT)
-    assert set(archive.namelist()) == {'ADF/'+name for name in files}, 'Rebuild the source bundle before packaging'
+    assert set(archive.namelist()) == {f'{SOURCE_ARCHIVE_ROOT}/{name}' for name in files}, 'Rebuild the source bundle before packaging'
     for name, path in files.items():
-        assert archive.read('ADF/'+name) == path.read_bytes(), 'Source changed since build: '+name
+        assert archive.read(f'{SOURCE_ARCHIVE_ROOT}/{name}') == path.read_bytes(), 'Source changed since build: '+name
 for name, target in archives.items():
     shutil.copyfile(bundled/name, target)
 checksums = []

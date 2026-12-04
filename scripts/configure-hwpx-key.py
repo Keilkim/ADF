@@ -12,8 +12,8 @@ def gui():
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
         QFormLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout)
-    from adf.hwpx_credentials import create_bundle
-    from adf.theme import apply_theme
+    from xdf.hwpx_credentials import create_bundle
+    from xdf.theme import apply_theme
     app = QApplication(sys.argv[:1])
     app.setFont(QFont('Malgun Gothic' if sys.platform == 'win32' else 'Apple SD Gothic Neo', 10))
     apply_theme(app)
@@ -72,7 +72,7 @@ def gui():
 def main():
     if sys.argv[1:] == ['--gui']:
         return gui()
-    from adf.hwpx_credentials import create_bundle
+    from xdf.hwpx_credentials import create_bundle
     print('XDF PDF → HWPX: 배포용 Gemini 키 설정')
     print('AES-GCM 암호화로 평문 노출을 줄입니다. 앱을 분석하면 키를 추출할 수 있습니다.')
     print('배포 전 Gemini 전용 키와 AI Studio 월 지출 한도를 설정하세요.')

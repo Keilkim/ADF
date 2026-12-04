@@ -18,15 +18,15 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf.app import MainWindow
-from adf.markdown_export import convert_document, LayoutOcrEngine, TableMarkup, markdown_text
-from adf.markdown_widgets import export_markdown, publish_bundle, MarkdownOptionsDialog
+from xdf.app import MainWindow
+from xdf.markdown_export import convert_document, LayoutOcrEngine, TableMarkup, markdown_text
+from xdf.markdown_widgets import export_markdown, publish_bundle, MarkdownOptionsDialog
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT/'.tools/ocr-models'
 
 
-from adf.release_checks import make_layout_fixture
+from xdf.release_checks import make_layout_fixture
 
 
 class MarkdownTests(unittest.TestCase):
@@ -156,7 +156,7 @@ class MarkdownTests(unittest.TestCase):
             doc.new_page()
             doc.save(source, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw='owner',
                      user_pw='reader', permissions=pymupdf.PDF_PERM_PRINT)
-        with patch('adf.markdown_export.LayoutOcrEngine') as engine:
+        with patch('xdf.markdown_export.LayoutOcrEngine') as engine:
             with self.assertRaises(PermissionError):
                 convert_document(source, self.folder/'output', MODELS, password='reader')
             engine.assert_not_called()

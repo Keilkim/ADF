@@ -13,10 +13,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf.app import MainWindow
-from adf.document import PasswordRequired, PdfDocument
-from adf.loading import prepare_pdf
-from adf.progress_widgets import TaskProgressDialog
+from xdf.app import MainWindow
+from xdf.document import PasswordRequired, PdfDocument
+from xdf.loading import prepare_pdf
+from xdf.progress_widgets import TaskProgressDialog
 
 
 class LoadingTests(unittest.TestCase):
@@ -63,7 +63,7 @@ class LoadingTests(unittest.TestCase):
         original = self.source.read_bytes()
         task = dict(source=str(self.source), progress=str(self.folder/'progress.json'),
                     result=str(self.folder/'result.json'))
-        with patch('adf.loading.ProgressWriter', return_value=lambda *args, **kw: updates.append((args, kw))):
+        with patch('xdf.loading.ProgressWriter', return_value=lambda *args, **kw: updates.append((args, kw))):
             result = prepare_pdf(task)
         self.assertEqual(result['bytes'], len(original))
         self.assertEqual(Path(result['prepared']).read_bytes(), original)

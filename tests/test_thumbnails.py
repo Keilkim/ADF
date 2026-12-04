@@ -12,11 +12,11 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QSettings
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from adf import recent_widgets
-from adf.dialogs import MergePageRangeDialog, PagePickerDialog, SplitDialog
-from adf.document import PdfDocument
-from adf.raster_cache import visible_rows
-from adf.recent_widgets import HISTORY_KEY, VIEW_KEY, RecentDocuments
+from xdf import recent_widgets
+from xdf.dialogs import MergePageRangeDialog, PagePickerDialog, SplitDialog
+from xdf.document import PdfDocument
+from xdf.raster_cache import visible_rows
+from xdf.recent_widgets import HISTORY_KEY, VIEW_KEY, RecentDocuments
 
 
 @pytest.fixture(scope='module')

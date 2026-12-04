@@ -14,10 +14,10 @@ from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf import loading, private_files, viewer
-from adf.app import MainWindow
-from adf.tabs import DocumentHost
-from adf.window_manager import WindowManager
+from xdf import loading, private_files, viewer
+from xdf.app import MainWindow
+from xdf.tabs import DocumentHost
+from xdf.window_manager import WindowManager
 
 
 class MultiOpenTests(unittest.TestCase):
@@ -27,8 +27,8 @@ class MultiOpenTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        self.patch('adf.fullscreen.motion_enabled', return_value=False)
-        self.patch('adf.agent.running', return_value=False)
+        self.patch('xdf.fullscreen.motion_enabled', return_value=False)
+        self.patch('xdf.agent.running', return_value=False)
         self.errors = []
         self.patch_object(MainWindow, 'error', lambda window, error: self.errors.append(str(error)))
         for name in ('offer_update', 'offer_new_version'):
@@ -50,10 +50,10 @@ class MultiOpenTests(unittest.TestCase):
                 super().__init__()
                 working.append(Path(self.directory.name))
 
-        self.patch('adf.loading.WorkingPdf', ObservedFile)
+        self.patch('xdf.loading.WorkingPdf', ObservedFile)
         # Slow, overlapping reads so the queue order and concurrency show.
-        self.patch('adf.loading.READ_CHUNK', 2048)
-        self.patch('adf.loading.READ_CHUNK_DELAY', .003)
+        self.patch('xdf.loading.READ_CHUNK', 2048)
+        self.patch('xdf.loading.READ_CHUNK_DELAY', .003)
 
         self.events = []
         self.lock = threading.Lock()
@@ -166,7 +166,7 @@ class MultiOpenTests(unittest.TestCase):
         self.app.processEvents()
 
     def test_current_tab_reads_and_renders_first_and_hidden_tabs_never_render(self):
-        self.patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1)
+        self.patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1)
         tabs = self.manager.open_paths(self.paths, origin=self.home)
         self.assertEqual(len(tabs), 6)
         current = self.host.current_tab()
@@ -207,7 +207,7 @@ class MultiOpenTests(unittest.TestCase):
         self.assertLess(size*2.5, min(Path(path).stat().st_size for path in self.paths)*3)
         # Documents other tests left for the garbage collector still hold their share.
         earlier = set(private_files._reservations)
-        self.patch('adf.private_files.PDF_MEMORY_TOTAL_BYTES', sum(r.size for r in earlier)+int(size*2.5))
+        self.patch('xdf.private_files.PDF_MEMORY_TOTAL_BYTES', sum(r.size for r in earlier)+int(size*2.5))
         tabs = self.manager.open_paths(self.paths[:4], origin=self.home)
         self.wait_loaded(tabs)
         in_memory = [tab for tab in tabs if tab.document._stream is not None]
@@ -224,7 +224,7 @@ class MultiOpenTests(unittest.TestCase):
         self.assertIsNone(again.document._working_pdf)
 
     def test_a_working_copy_tab_saves_over_its_source(self):
-        self.patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1)
+        self.patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1)
         (tab,) = self.manager.open_paths(self.paths[:1], origin=self.home)
         self.wait_loaded([tab])
         working = tab.document._working_pdf.path
@@ -240,7 +240,7 @@ class MultiOpenTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob('.adf-*')), [])
 
     def test_password_retry_reuses_the_working_copy(self):
-        self.patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1)
+        self.patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1)
         locked = self.make_pdf('locked', encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw='owner', user_pw='reader')
         answers = iter([('wrong', True), ('reader', True)])
         prompts = []
@@ -249,10 +249,10 @@ class MultiOpenTests(unittest.TestCase):
             prompts.append(args[1:3])
             return next(answers)
 
-        self.patch('adf.app.QInputDialog.getText', side_effect=ask)
+        self.patch('xdf.app.QInputDialog.getText', side_effect=ask)
         reads = []
         real_read = loading._read_pdf
-        self.patch('adf.loading._read_pdf', side_effect=lambda *args: reads.append(args[0]) or real_read(*args))
+        self.patch('xdf.loading._read_pdf', side_effect=lambda *args: reads.append(args[0]) or real_read(*args))
         (tab,) = self.manager.open_paths([locked], origin=self.home)
         self.wait_loaded([tab])
         self.assertEqual(len(prompts), 2)
@@ -262,8 +262,8 @@ class MultiOpenTests(unittest.TestCase):
         self.assertEqual(tab.document.page_count, 12)
 
     def test_canceling_and_closing_remove_every_working_copy(self):
-        self.patch('adf.private_files.PDF_MEMORY_FILE_BYTES', 1)
-        self.patch('adf.loading.READ_CHUNK_DELAY', .01)
+        self.patch('xdf.private_files.PDF_MEMORY_FILE_BYTES', 1)
+        self.patch('xdf.loading.READ_CHUNK_DELAY', .01)
         tabs = self.manager.open_paths(self.paths, origin=self.home)
         current = self.host.current_tab()
         # Cancel the visible tab mid-read and one that has not started reading.

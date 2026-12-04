@@ -26,10 +26,11 @@ def prepare(source, version, output):
     for line in (release/sums).read_text(encoding='utf-8').splitlines():
         checksum, name = line.split('  ', 1)
         build_hashes[unicodedata.normalize('NFC', name)] = checksum
-    files = {f'ADF-{suffix}.dmg': f'ADF-{suffix}.dmg',
-             f'ADF-Source-{suffix}.zip': f'ADF-Source-{suffix}.zip',
-             f'ADF-ThirdParty-Sources-{suffix}.zip': f'ADF-ThirdParty-Sources-{suffix}.zip',
-             f'ADF-Guide-{suffix}.html': f'사용안내-{version}.html'}
+    build_name = 'XDF' if f'XDF-{suffix}.dmg' in build_hashes else 'ADF'
+    # Published names are read by the update channel for existing installations.
+    files = {f'ADF-{name}': f'{build_name}-{name}' for name in
+             (f'{suffix}.dmg', f'Source-{suffix}.zip', f'ThirdParty-Sources-{suffix}.zip')}
+    files[f'ADF-Guide-{suffix}.html'] = f'사용안내-{version}.html'
     checks = {}
     for name, original in files.items():
         checksum = digest(release/original)

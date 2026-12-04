@@ -15,9 +15,9 @@ from unittest.mock import patch
 from PIL import Image
 import pymupdf
 
-from adf.document import PdfDocument, PasswordRequired, compress_pdf, merge_pdfs, parse_ranges, replace_page_text, split_pdf
-from adf.private_files import WorkingPdf
-from adf.text_groups import text_group_at
+from xdf.document import PdfDocument, PasswordRequired, compress_pdf, merge_pdfs, parse_ranges, replace_page_text, split_pdf
+from xdf.private_files import WorkingPdf
+from xdf.text_groups import text_group_at
 
 
 class DocumentTests(unittest.TestCase):
@@ -85,7 +85,7 @@ class DocumentTests(unittest.TestCase):
         output = self.make_pdf("existing.pdf", ["Keep me"])
         before = output.read_bytes()
         self.model.rotate([0], 90)
-        with patch("adf.document.os.replace", side_effect=OSError("simulated filesystem error")):
+        with patch("xdf.document.os.replace", side_effect=OSError("simulated filesystem error")):
             with self.assertRaises(OSError):
                 self.model.save(output)
         self.assertEqual(output.read_bytes(), before)
@@ -95,7 +95,7 @@ class DocumentTests(unittest.TestCase):
     def test_failed_multi_page_edit_rolls_back_and_keeps_history(self):
         self.model.rotate([0], 90)
         before_revision = self.model.revision
-        from adf.document import number_page
+        from xdf.document import number_page
         calls = 0
         def fail_second(page, text, **kwargs):
             nonlocal calls
@@ -103,7 +103,7 @@ class DocumentTests(unittest.TestCase):
             if calls == 2:
                 raise RuntimeError("simulated write failure")
             return number_page(page, text, **kwargs)
-        with patch("adf.document.number_page", side_effect=fail_second):
+        with patch("xdf.document.number_page", side_effect=fail_second):
             with self.assertRaises(RuntimeError):
                 self.model.number_pages([0, 1])
         self.assertEqual(self.labels(), ["First page", "Second page", "Third page"])
@@ -120,7 +120,7 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(self.model.page_count, 2)
 
     def test_history_is_disk_backed_bounded_and_removed_on_close(self):
-        with patch("adf.document.HISTORY_STEPS", 2):
+        with patch("xdf.document.HISTORY_STEPS", 2):
             for _ in range(4):
                 self.model.rotate([0], 90)
         self.assertEqual(len(self.model._undo), 2)
@@ -251,7 +251,7 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), self.original)
 
     def test_split_failure_rolls_back_all_created_files(self):
-        from adf.document import _atomic_save
+        from xdf.document import _atomic_save
         calls = 0
         def fail_second(*args, **kwargs):
             nonlocal calls
@@ -259,7 +259,7 @@ class DocumentTests(unittest.TestCase):
             if calls == 2:
                 raise OSError("simulated export failure")
             return _atomic_save(*args, **kwargs)
-        with patch("adf.document._atomic_save", side_effect=fail_second):
+        with patch("xdf.document._atomic_save", side_effect=fail_second):
             with self.assertRaises(OSError):
                 split_pdf(self.model, [[0], [1]], self.root, "failed")
         self.assertEqual(list(self.root.glob("failed*.pdf")), [])
@@ -616,7 +616,7 @@ class DocumentTests(unittest.TestCase):
             working.close()
 
     def test_a_failed_undo_from_a_working_copy_names_the_original_file(self):
-        import adf.document as document_module
+        import xdf.document as document_module
         self.working_copy(self.source)
         self.model.rotate([0], 90)
         made = []
@@ -733,8 +733,8 @@ class DocumentTests(unittest.TestCase):
 
         failures = [
             ("candidate save", patch.object(pymupdf.Document, "save", fail_candidate), RuntimeError),
-            ("publish", patch("adf.document.os.link", side_effect=OSError("simulated publish error")), OSError),
-            ("copy", patch("adf.document.shutil.copyfileobj", side_effect=OSError("simulated copy error")), OSError),
+            ("publish", patch("xdf.document.os.link", side_effect=OSError("simulated publish error")), OSError),
+            ("copy", patch("xdf.document.shutil.copyfileobj", side_effect=OSError("simulated copy error")), OSError),
         ]
         for name, failure, kind in failures:
             with self.subTest(name), failure, self.assertRaises(kind):
@@ -748,7 +748,7 @@ class DocumentTests(unittest.TestCase):
     def test_canceled_compression_worker_leaves_no_partial_result(self):
         # Compression is canceled by ending its worker process; the parent
         # removes the job folder, which holds every candidate.
-        from adf.app import _kill_worker_process_tree, _restrict_worker_directory
+        from xdf.app import _kill_worker_process_tree, _restrict_worker_directory
         source = self.root / "many.pdf"
         with pymupdf.open() as doc:
             for index in range(40):
@@ -788,14 +788,14 @@ class DocumentTests(unittest.TestCase):
     def test_killed_split_or_extract_worker_leaves_no_working_copies(self):
         # Canceling kills the worker, so no finally block in it runs. Every copy
         # it made must be inside the job folder the parent removes, never TEMP.
-        from adf.app import _restrict_worker_directory
+        from xdf.app import _restrict_worker_directory
         repo = Path(__file__).resolve().parents[1]
         # The worker dies in the first output save, while its copies exist,
         # right after a library-style temporary file that names no folder.
-        child = ("import os,sys,tempfile; sys.path.insert(0, sys.argv[1]); import adf.document as d; "
+        child = ("import os,sys,tempfile; sys.path.insert(0, sys.argv[1]); import xdf.document as d; "
                  "d._atomic_save = lambda *a, **k: (tempfile.mkstemp(prefix='library-'), "
                  "tempfile.mkdtemp(prefix='library-'), os._exit(9)); "
-                 "from adf.app import execute_worker; execute_worker(sys.argv[2])")
+                 "from xdf.app import execute_worker; execute_worker(sys.argv[2])")
         temp = self.root / "temp"
         temp.mkdir()
         env = dict(os.environ, TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
@@ -848,7 +848,7 @@ class StaleWorkingFolderTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows keeps open files from deletion")
     def test_only_old_unused_working_folders_are_removed(self):
         import _winapi
-        from adf.private_files import STALE_WORKING_SECONDS, remove_stale_working_folders
+        from xdf.private_files import STALE_WORKING_SECONDS, remove_stale_working_folders
         now = time.time() + 10 * STALE_WORKING_SECONDS  # everything below is old by then
         stale = self.working_folder("adf-pdf-stale")
         recent = self.working_folder("adf-pdf-recent")
@@ -876,7 +876,7 @@ class StaleWorkingFolderTests(unittest.TestCase):
         self.assertEqual(remove_stale_working_folders(self.root / "missing", now=now), [])
 
     def test_the_first_temp_working_copy_sweeps_once_and_never_fails_for_it(self):
-        import adf.private_files as private_files
+        import xdf.private_files as private_files
         with patch.object(private_files, "_stale_swept", False), \
                 patch.object(private_files, "remove_stale_working_folders", side_effect=OSError("busy")) as sweep:
             in_job = WorkingPdf(self.root)

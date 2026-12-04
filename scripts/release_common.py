@@ -7,10 +7,12 @@ import sys
 import unicodedata
 import zipfile
 
-SOURCE_ITEMS = ['main.py', 'adf', 'assets', 'docs', 'tests', 'scripts', 'installer',
-                'native-shell', 'ADF.spec', 'README.md', 'LICENSE', 'LICENSES', 'spec.md',
+SOURCE_ITEMS = ['main.py', 'xdf', 'assets', 'docs', 'tests', 'scripts', 'installer',
+                'native-shell', 'XDF.spec', 'README.md', 'LICENSE', 'LICENSES', 'spec.md',
                 '.github', '.gitattributes', 'CODE_SIGNING.md', 'CONTRIBUTING.md', 'SECURITY.md',
                 'requirements.txt', 'requirements-ocr-lock.txt', 'requirements-build.txt', 'requirements-dev.txt', '.gitignore']
+SOURCE_ARCHIVE_ROOT = 'xdf'
+BUILD_NAME = 'XDF' if sys.platform == 'darwin' else 'ADF'
 
 
 def macos_bundle_entries(entries):
@@ -43,7 +45,7 @@ def platform_suffix():
 
 
 def version(root):
-    return re.search(r"__version__ = '([^']+)'", (root/'adf/__init__.py').read_text(encoding='utf-8')).group(1)
+    return re.search(r"__version__ = '([^']+)'", (root/'xdf/__init__.py').read_text(encoding='utf-8')).group(1)
 
 
 def third_party_manifest(manifest):

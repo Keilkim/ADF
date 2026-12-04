@@ -34,7 +34,7 @@ if (-not $Compiler) {
 if (-not (Test-Path -LiteralPath $Compiler)) { throw "C++ compiler not found: $Compiler" }
 $source = Join-Path $workspace 'native-shell'
 $windres = Join-Path (Split-Path -Parent $Compiler) 'x86_64-w64-mingw32-windres.exe'
-& $windres '-i' (Join-Path $source 'adf_shell.rc') '-o' (Join-Path $output 'adf_shell.res') '-O' 'coff'
+& $windres '-i' (Join-Path $source 'xdf_shell.rc') '-o' (Join-Path $output 'xdf_shell.res') '-O' 'coff'
 if ($LASTEXITCODE -ne 0) { throw 'Native shell version resource compilation failed.' }
 # The toolchain has no Windows.Data.Pdf header; widl generates it from the IDL.
 $widl = Join-Path (Split-Path -Parent $Compiler) 'x86_64-w64-mingw32-widl.exe'
@@ -42,7 +42,7 @@ $widl = Join-Path (Split-Path -Parent $Compiler) 'x86_64-w64-mingw32-widl.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Windows.Data.Pdf header generation failed.' }
 $common = @('-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-DUNICODE', '-D_UNICODE', '-D_WIN32_WINNT=0x0A00', '-static', '-static-libgcc', '-static-libstdc++', '-I', $output)
 $libraries = @('-lole32', '-lshell32', '-ladvapi32', '-luser32', '-lgdi32', '-luuid')
-& $Compiler @common '-shared' (Join-Path $source 'adf_shell.cpp') (Join-Path $source 'thumbnail.cpp') (Join-Path $source 'adf_shell.def') (Join-Path $output 'adf_shell.res') '-o' (Join-Path $output 'ADFShell.dll') @libraries '-lruntimeobject' '-lshcore' '-lshlwapi' '-lwindowscodecs'
+& $Compiler @common '-shared' (Join-Path $source 'xdf_shell.cpp') (Join-Path $source 'thumbnail.cpp') (Join-Path $source 'xdf_shell.def') (Join-Path $output 'xdf_shell.res') '-o' (Join-Path $output 'ADFShell.dll') @libraries '-lruntimeobject' '-lshcore' '-lshlwapi' '-lwindowscodecs'
 if ($LASTEXITCODE -ne 0) { throw 'Native shell DLL compilation failed.' }
 # The harness also compiles thumbnail.cpp, so it links the same libraries as the DLL.
 & $Compiler @common '-municode' (Join-Path $source 'shell_tests.cpp') '-o' (Join-Path $output 'shell-tests.exe') @libraries '-lruntimeobject' '-lshcore' '-lshlwapi' '-lwindowscodecs'

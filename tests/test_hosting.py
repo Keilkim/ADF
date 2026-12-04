@@ -12,8 +12,8 @@ from PySide6.QtCore import QObject, QProcess, QRect, Qt, QTimer, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 
-from adf.app import MainWindow
-from adf.updates import Package
+from xdf.app import MainWindow
+from xdf.updates import Package
 
 
 class Host(QMainWindow):
@@ -64,11 +64,11 @@ class HostingTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
         cls.app.setStyle('Fusion')
-        from adf.theme import STYLE
+        from xdf.theme import STYLE
         cls.app.setStyleSheet(STYLE)
 
     def setUp(self):
-        animation = patch('adf.fullscreen.motion_enabled', return_value=False)
+        animation = patch('xdf.fullscreen.motion_enabled', return_value=False)
         animation.start()
         self.addCleanup(animation.stop)
         self.temp = tempfile.TemporaryDirectory(prefix='adf-hosting-')
@@ -168,7 +168,7 @@ class HostingTests(unittest.TestCase):
         for name in ('show_update_state', 'follow_update_download', 'announce_update', 'new_version_found'):
             real = getattr(self.tab, name)
             setattr(self.tab, name, lambda real=real, name=name: (calls.append(name), real()))
-        with patch('adf.agent.running', return_value=False), \
+        with patch('xdf.agent.running', return_value=False), \
                 patch.object(MainWindow, 'offer_new_version'):
             self.tab.start_updates(service, ui=True, start=False)
             self.assertEqual(service.started, 0)
@@ -203,7 +203,7 @@ class HostingTests(unittest.TestCase):
         self.addCleanup(service.deleteLater)
         service.package = Package('9.9.9', 'XDF-Update.exe', '0'*64, 'full')
         service.state = 'available'
-        with patch('adf.agent.running', return_value=False):
+        with patch('xdf.agent.running', return_value=False):
             self.tab.start_updates(service, ui=False, start=False)
             # Joining a service that already found a version shows it at once.
             self.assertFalse(self.tab.update_button.isHidden())

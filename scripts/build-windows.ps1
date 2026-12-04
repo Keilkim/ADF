@@ -22,14 +22,14 @@ if ($LASTEXITCODE -ne 0) { throw 'OCR model preparation failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'License collection failed.' }
 & $pythonPath scripts/package-sources.py
 if ($LASTEXITCODE -ne 0) { throw 'Corresponding source packaging failed.' }
-& $pythonPath -m PyInstaller --noconfirm --clean ADF.spec
+& $pythonPath -m PyInstaller --noconfirm --clean XDF.spec
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
 # The in-process COM DLL resolves its own sibling ADF.exe. Do not put it in _internal.
 Copy-Item -LiteralPath 'build\native-shell\ADFShell.dll' -Destination 'dist\ADF\ADFShell-0.3.50.dll' -Force
 if (-not $SkipInstaller) {
     & "$PSScriptRoot\bootstrap-inno.ps1"
     $compilerPath = Join-Path $repoRoot '.tools\innosetup-6.7.3\ISCC.exe'
-    & $compilerPath '/Qp' 'installer\adf.iss'
+    & $compilerPath '/Qp' 'installer\xdf.iss'
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
     # Small installers from recent releases. GH_TOKEN avoids the API rate limit.
     & $pythonPath scripts/make-update-patches.py --iscc $compilerPath

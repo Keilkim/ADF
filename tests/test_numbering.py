@@ -12,9 +12,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
-from adf.app import MainWindow
-from adf.dialogs import NumberingDialog, pdf_pixmap
-from adf.document import PdfDocument, MM_TO_PT, page_number_record
+from xdf.app import MainWindow
+from xdf.dialogs import NumberingDialog, pdf_pixmap
+from xdf.document import PdfDocument, MM_TO_PT, page_number_record
 
 
 class NumberingTests(unittest.TestCase):

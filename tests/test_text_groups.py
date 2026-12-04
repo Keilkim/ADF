@@ -4,7 +4,7 @@ import unittest
 
 import pymupdf
 
-from adf.text_groups import text_group_at
+from xdf.text_groups import text_group_at
 
 
 class TextGroupTests(unittest.TestCase):

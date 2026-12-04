@@ -23,8 +23,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from shiboken6 import isValid
 
-from adf import updates
-from adf.updates import (Package, UpdateService, choose_package, installer_arguments, is_newer, parse_sums,
+from xdf import updates
+from xdf.updates import (Package, UpdateService, choose_package, installer_arguments, is_newer, parse_sums,
                          parse_version, smart_app_control_blocks_updates, staged_version, tag_version)
 
 
@@ -34,7 +34,7 @@ def digest(data):
 
 def without_smart_app_control(test):
     """This PC may enforce Smart App Control; each test decides whether it does."""
-    patcher = patch('adf.updates.smart_app_control_blocks_updates', return_value=False)
+    patcher = patch('xdf.updates.smart_app_control_blocks_updates', return_value=False)
     test.addCleanup(patcher.stop)
     return patcher.start()
 
@@ -427,7 +427,7 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertEqual(other.staged().read_bytes(), self.patch)
 
     def test_background_agent_notifies_before_adf_opens_even_when_another_process_owns_updates(self):
-        from adf.agent import Agent
+        from xdf.agent import Agent
         owner = self.service()
         owner.start()
         owner.timer.stop()
@@ -498,7 +498,7 @@ class UpdateServiceTests(unittest.TestCase):
     def test_staged_file_is_hashed_on_a_worker_thread(self):
         service = self.checked(self.service())
         threads, hash_file = [], updates.file_sha256
-        with patch('adf.updates.file_sha256', side_effect=lambda path: threads.append(threading.current_thread()) or hash_file(path)):
+        with patch('xdf.updates.file_sha256', side_effect=lambda path: threads.append(threading.current_thread()) or hash_file(path)):
             self.assertEqual(self.verified(service), [True])
         self.assertEqual(len(threads), 1)
         self.assertIsNot(threads[0], threading.main_thread())
@@ -534,13 +534,13 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertIsNone(self.settings.value('updates/ready'))
 
     def test_download_that_does_not_fit_on_the_disk_waits(self):
-        with patch('adf.updates.shutil.disk_usage', return_value=Mock(free=len(self.patch)+updates.SPACE_MARGIN-1)):
+        with patch('xdf.updates.shutil.disk_usage', return_value=Mock(free=len(self.patch)+updates.SPACE_MARGIN-1)):
             service = self.checked(self.service())
         self.assertEqual(service.state, 'idle')
         self.assertTrue(service.pending)
         self.assertEqual(service.timer.interval(), updates.LATER)
         self.assertEqual(list(self.folder.glob('ADF-*')), [])
-        with patch('adf.updates.shutil.disk_usage', return_value=Mock(free=len(self.patch)+updates.SPACE_MARGIN)):
+        with patch('xdf.updates.shutil.disk_usage', return_value=Mock(free=len(self.patch)+updates.SPACE_MARGIN)):
             service.check()
             wait_until(lambda: not service.busy)
         self.assertEqual(service.state, 'ready')
@@ -550,7 +550,7 @@ class UpdateServiceTests(unittest.TestCase):
         for write in (True, False):
             with self.subTest(fails='write' if write else 'close'):
                 self.settings.remove('updates')
-                with patch('adf.updates._Transfer', side_effect=lambda file, *rest: transfer(FullDisk(file, write), *rest)):
+                with patch('xdf.updates._Transfer', side_effect=lambda file, *rest: transfer(FullDisk(file, write), *rest)):
                     service = self.checked(self.service())
                 self.assertFalse(service.busy)
                 self.assertEqual(service.state, 'idle')
@@ -628,11 +628,11 @@ class UpdateWindowTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        from adf.app import MainWindow
-        background = patch('adf.agent.running', return_value=False)
+        from xdf.app import MainWindow
+        background = patch('xdf.agent.running', return_value=False)
         background.start()
         self.addCleanup(background.stop)
-        stopping_background = patch('adf.agent.stop', return_value=False)
+        stopping_background = patch('xdf.agent.stop', return_value=False)
         stopping_background.start()
         self.addCleanup(stopping_background.stop)
         temporary = tempfile.TemporaryDirectory()
@@ -677,7 +677,7 @@ class UpdateWindowTests(unittest.TestCase):
         self.assertEqual(toast.animation.easingCurve().type(), QEasingCurve.Type.OutBounce)
         wait_until(lambda: toast.pos() == toast.resting_pos())
         if sys.platform == 'win32':
-            from adf.update_toast import notification_screen
+            from xdf.update_toast import notification_screen
             area = notification_screen().availableGeometry()
             self.assertEqual(toast.x() + toast.width(), area.right() - 16)
         else:
@@ -691,7 +691,7 @@ class UpdateWindowTests(unittest.TestCase):
 
     def test_update_toast_later_rests_until_nine_the_next_morning(self):
         from datetime import datetime
-        from adf.update_toast import snooze_until
+        from xdf.update_toast import snooze_until
         self.assertEqual(snooze_until(datetime(2026, 9, 29, 23, 40)), datetime(2026, 9, 30, 9, 0))
         self.assertEqual(snooze_until(datetime(2026, 9, 30, 8, 0)), datetime(2026, 10, 1, 9, 0))
         self.window.show()
@@ -738,7 +738,7 @@ class UpdateWindowTests(unittest.TestCase):
 
     def test_window_leaves_the_notice_to_a_running_background_agent(self):
         self.window.show()
-        with patch('adf.agent.running', return_value=True), \
+        with patch('xdf.agent.running', return_value=True), \
              patch.object(self.window.update_notifier, 'show') as notified, \
              patch.object(self.window, 'ask_to_update') as ask:
             self.ready()
@@ -755,7 +755,7 @@ class UpdateWindowTests(unittest.TestCase):
         background_settings = QSettings(self.window.settings.fileName(), QSettings.Format.IniFormat)
         background_settings.setValue('updates/background_notified', self.package.version)
         background_settings.sync()
-        with patch('adf.agent.running', return_value=False), \
+        with patch('xdf.agent.running', return_value=False), \
              patch.object(self.window.update_notifier, 'show') as notified, \
              patch.object(self.window, 'ask_to_update') as ask:
             self.ready()
@@ -772,7 +772,7 @@ class UpdateWindowTests(unittest.TestCase):
     def test_a_background_notice_for_an_earlier_version_does_not_hide_a_new_version(self):
         self.window.settings.setValue('updates/background_notified', '0.3.27')
         self.window.show()
-        with patch('adf.agent.running', return_value=False), \
+        with patch('xdf.agent.running', return_value=False), \
              patch.object(self.window, 'ask_to_update', return_value=False) as ask:
             self.ready()
             self.window.offer_update()
@@ -783,7 +783,7 @@ class UpdateWindowTests(unittest.TestCase):
         self.window.settings.setValue('updates/background_notified', self.package.version)
         self.window.show()
         self.window.update_now = True
-        with patch('adf.agent.running', return_value=True), \
+        with patch('xdf.agent.running', return_value=True), \
              patch.object(self.window, 'ask_to_update') as ask, \
              patch.object(self.window, 'install_update') as install:
             self.ready()
@@ -819,7 +819,7 @@ class UpdateWindowTests(unittest.TestCase):
         self.assertIsNone(self.window.update_when_ready)
 
     def test_update_now_installs_without_asking_even_when_snoozed(self):
-        from adf.update_toast import snooze
+        from xdf.update_toast import snooze
         snooze(self.window.settings)
         self.window.show()
         self.window.update_now = True
@@ -935,10 +935,10 @@ class UpdateWindowTests(unittest.TestCase):
             earlier_log.append(log.exists())
             Path(next(argument for argument in arguments if argument.startswith('/LOG='))[5:]).write_text('Log opened')
             return True, 4321
-        with patch('adf.updates.other_windows', return_value={}), \
-             patch('adf.updates.running', return_value={4321}), \
-             patch('adf.app.QApplication.instance', return_value=application), \
-             patch('adf.app.QProcess.startDetached', side_effect=start) as started:
+        with patch('xdf.updates.other_windows', return_value={}), \
+             patch('xdf.updates.running', return_value={4321}), \
+             patch('xdf.app.QApplication.instance', return_value=application), \
+             patch('xdf.app.QProcess.startDetached', side_effect=start) as started:
             self.window.update_button.click()
             self.assertTrue(self.service.paused)
             wait_until(lambda: application.quit.called)
@@ -959,11 +959,11 @@ class UpdateWindowTests(unittest.TestCase):
         self.ready()
         application = Mock()
         # The installer starts, but Windows stops the setup program it unpacks, so no log appears.
-        with patch('adf.updates.other_windows', return_value={}), \
-             patch('adf.updates.running', return_value=set()), \
-             patch('adf.app.QApplication.instance', return_value=application), \
-             patch('adf.app.QMessageBox.warning') as warning, \
-             patch('adf.app.QProcess.startDetached', return_value=(True, 4321)):
+        with patch('xdf.updates.other_windows', return_value={}), \
+             patch('xdf.updates.running', return_value=set()), \
+             patch('xdf.app.QApplication.instance', return_value=application), \
+             patch('xdf.app.QMessageBox.warning') as warning, \
+             patch('xdf.app.QProcess.startDetached', return_value=(True, 4321)):
             self.window.update_button.click()
             wait_until(lambda: warning.called)
         application.quit.assert_not_called()
@@ -982,19 +982,19 @@ class UpdateWindowTests(unittest.TestCase):
         self.assertEqual(self.window.settings.value('updates/failed'), '0.3.28')
         self.assertIsNone(self.window.settings.value('updates/attempt'))
         self.assertFalse((self.root/'updates'/self.package.name).exists())
-        with patch('adf.app.QDesktopServices.openUrl') as opened:
+        with patch('xdf.app.QDesktopServices.openUrl') as opened:
             self.window.update_button.click()
         self.assertEqual(opened.call_args.args[0].toString(), f'{updates.RELEASES}/tag/v0.3.28')
 
     def test_setup_program_that_never_starts_is_given_up(self):
         self.ready()
         application = Mock()
-        with patch('adf.updates.INSTALLER_START', 0.5), \
-             patch('adf.updates.other_windows', return_value={}), \
-             patch('adf.updates.running', return_value={4321}), \
-             patch('adf.app.QApplication.instance', return_value=application), \
-             patch('adf.app.QMessageBox.warning') as warning, \
-             patch('adf.app.QProcess.startDetached', return_value=(True, 4321)):
+        with patch('xdf.updates.INSTALLER_START', 0.5), \
+             patch('xdf.updates.other_windows', return_value={}), \
+             patch('xdf.updates.running', return_value={4321}), \
+             patch('xdf.app.QApplication.instance', return_value=application), \
+             patch('xdf.app.QMessageBox.warning') as warning, \
+             patch('xdf.app.QProcess.startDetached', return_value=(True, 4321)):
             clicked = time.monotonic()
             self.window.update_button.click()
             wait_until(lambda: warning.called)
@@ -1011,10 +1011,10 @@ class UpdateWindowTests(unittest.TestCase):
         self.window.document.path = str(self.root/'지운 문서.pdf')
         self.ready()
         application = Mock()
-        with patch('adf.updates.other_windows', return_value={}), \
-             patch('adf.app.QApplication.instance', return_value=application), \
-             patch('adf.app.QMessageBox.warning') as warning, \
-             patch('adf.app.QProcess.startDetached', return_value=(False, 0)):
+        with patch('xdf.updates.other_windows', return_value={}), \
+             patch('xdf.app.QApplication.instance', return_value=application), \
+             patch('xdf.app.QMessageBox.warning') as warning, \
+             patch('xdf.app.QProcess.startDetached', return_value=(False, 0)):
             self.window.update_button.click()
             wait_until(lambda: warning.called)
         self.assertIn('시작하지 못했습니다', warning.call_args.args[2])
@@ -1039,11 +1039,11 @@ class UpdateWindowTests(unittest.TestCase):
         def start(program, arguments):
             Path(next(argument for argument in arguments if argument.startswith('/LOG='))[5:]).write_text('Log opened')
             return True, 4321
-        with patch('adf.updates.other_windows', return_value={4242: [1]}), \
-             patch('adf.updates.close_windows') as close, \
-             patch('adf.updates.running', side_effect=lambda pids: set(pids) & alive), \
-             patch('adf.app.QApplication.instance', return_value=application), \
-             patch('adf.app.QProcess.startDetached', side_effect=start) as started:
+        with patch('xdf.updates.other_windows', return_value={4242: [1]}), \
+             patch('xdf.updates.close_windows') as close, \
+             patch('xdf.updates.running', side_effect=lambda pids: set(pids) & alive), \
+             patch('xdf.app.QApplication.instance', return_value=application), \
+             patch('xdf.app.QProcess.startDetached', side_effect=start) as started:
             self.window.update_button.click()
             wait_until(lambda: close.called)
             # While another window asks about saving, checks and downloads wait.
@@ -1061,11 +1061,11 @@ class UpdateWindowTests(unittest.TestCase):
 
     def test_other_windows_that_stay_open_stop_the_update(self):
         self.ready()
-        with patch('adf.updates.other_windows', return_value={4242: [1]}), \
-             patch('adf.updates.close_windows') as close, \
-             patch('adf.updates.running', return_value={4242}), \
-             patch('adf.app.QMessageBox.information') as message, \
-             patch('adf.app.QProcess.startDetached') as start:
+        with patch('xdf.updates.other_windows', return_value={4242: [1]}), \
+             patch('xdf.updates.close_windows') as close, \
+             patch('xdf.updates.running', return_value={4242}), \
+             patch('xdf.app.QMessageBox.information') as message, \
+             patch('xdf.app.QProcess.startDetached') as start:
             self.window.update_button.click()
             wait_until(lambda: close.called)
             close.assert_called_once_with({4242: [1]})
@@ -1080,8 +1080,8 @@ class UpdateWindowTests(unittest.TestCase):
     def test_changed_staged_file_is_not_run(self):
         self.ready()
         (self.root/'updates'/self.package.name).write_bytes(b'changed')
-        with patch('adf.app.QMessageBox.warning') as warning, \
-             patch('adf.app.QProcess.startDetached') as start:
+        with patch('xdf.app.QMessageBox.warning') as warning, \
+             patch('xdf.app.QProcess.startDetached') as start:
             self.window.update_button.click()
             wait_until(lambda: warning.called)
         start.assert_not_called()
@@ -1102,7 +1102,7 @@ class UpdateWindowTests(unittest.TestCase):
             self.service._set('ready', announce=True)
         with patch.object(self.service, 'download', side_effect=downloaded) as download, \
              patch.object(self.window.update_notifier, 'show') as notified, \
-             patch('adf.app.QDesktopServices.openUrl') as opened, \
+             patch('xdf.app.QDesktopServices.openUrl') as opened, \
              patch.object(self.window, 'close') as close:
             self.window.update_button.click()
             download.assert_called_once()
@@ -1149,10 +1149,10 @@ class TabbedUpdateTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        from adf.app import MainWindow
-        from adf.window_manager import WindowManager
-        for target, value in [('adf.agent.running', False), ('adf.agent.stop', False),
-                              ('adf.fullscreen.motion_enabled', False)]:
+        from xdf.app import MainWindow
+        from xdf.window_manager import WindowManager
+        for target, value in [('xdf.agent.running', False), ('xdf.agent.stop', False),
+                              ('xdf.fullscreen.motion_enabled', False)]:
             patcher = patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1180,7 +1180,7 @@ class TabbedUpdateTests(unittest.TestCase):
                                      platform='win32', releases='http://127.0.0.1:9/releases', parent=self.manager)
         self.addCleanup(self.manager.settings.remove, 'updates')
         self.addCleanup(self.service.shutdown)
-        with patch('adf.agent.ensure'):
+        with patch('xdf.agent.ensure'):
             self.manager.ensure_updates(self.service)
         self.service.timer.stop()
         self.host = self.manager.new_host()
@@ -1190,8 +1190,8 @@ class TabbedUpdateTests(unittest.TestCase):
         (self.root/'updates'/self.package.name).write_bytes(b'installer')
 
     def tearDown(self):
-        from adf.app import MainWindow
-        from adf.tabs import DocumentHost
+        from xdf.app import MainWindow
+        from xdf.tabs import DocumentHost
         hosts = list(dict.fromkeys(self.manager.hosts + [self.host] + getattr(self, 'other_hosts', [])))
         with patch.object(MainWindow, 'maybe_save', return_value=True), \
                 patch.object(DocumentHost, 'ask_dirty_tabs', return_value='discard'):
@@ -1257,9 +1257,9 @@ class TabbedUpdateTests(unittest.TestCase):
             next(button for button in box.buttons() if button.text() == '취소').click()
             return 0
         # The person clicks the button of the document in front: charlie's.
-        with patch('adf.updates.other_windows', return_value={}) as windows, \
-             patch('adf.app.QMessageBox.exec', answer), \
-             patch('adf.app.QProcess.startDetached') as start:
+        with patch('xdf.updates.other_windows', return_value={}) as windows, \
+             patch('xdf.app.QMessageBox.exec', answer), \
+             patch('xdf.app.QProcess.startDetached') as start:
             charlie.update_button.click()
             self.assertTrue(self.service.paused)
             self.assertTrue(self.manager.installing())
@@ -1291,10 +1291,10 @@ class TabbedUpdateTests(unittest.TestCase):
         def start(program, arguments):
             Path(next(argument for argument in arguments if argument.startswith('/LOG='))[5:]).write_text('Log opened')
             return True, 4321
-        with patch('adf.updates.other_windows', return_value={}), \
-             patch('adf.updates.running', return_value={4321}), \
+        with patch('xdf.updates.other_windows', return_value={}), \
+             patch('xdf.updates.running', return_value={4321}), \
              self.installer_application(application), \
-             patch('adf.app.QProcess.startDetached', side_effect=start) as started:
+             patch('xdf.app.QProcess.startDetached', side_effect=start) as started:
             # charlie's tab installs; alpha's tab owns the notification.
             self.assertIs(self.manager.update_owner, alpha)
             charlie.update_button.click()
@@ -1319,10 +1319,10 @@ class TabbedUpdateTests(unittest.TestCase):
         alpha, bravo, charlie, other = self.three_documents()
         self.ready()
         application = Mock()
-        with patch('adf.updates.other_windows', return_value={}), \
+        with patch('xdf.updates.other_windows', return_value={}), \
              self.installer_application(application), \
-             patch('adf.app.QMessageBox.warning') as warning, \
-             patch('adf.app.QProcess.startDetached', return_value=(False, 0)):
+             patch('xdf.app.QMessageBox.warning') as warning, \
+             patch('xdf.app.QProcess.startDetached', return_value=(False, 0)):
             charlie.update_button.click()
             wait_until(lambda: warning.called)
             self.wait_loaded()
@@ -1337,8 +1337,8 @@ class TabbedUpdateTests(unittest.TestCase):
         self.assertFalse(self.service.paused)
 
     def test_session_is_read_once_and_only_when_fresh_and_for_this_version(self):
-        from adf import __version__
-        from adf.window_manager import SESSION_FRESH
+        from xdf import __version__
+        from xdf.window_manager import SESSION_FRESH
         paths = [self.paths['bravo'], self.paths['alpha'], self.paths['charlie']]
         self.manager.write_session(__version__, paths)
         self.assertEqual(self.manager.read_session(), paths)
@@ -1356,7 +1356,7 @@ class TabbedUpdateTests(unittest.TestCase):
         self.assertEqual(self.manager.read_session(), paths[:2], 'a deleted document is left out')
 
     def test_new_version_opens_the_rest_of_the_session_behind_the_first(self):
-        from adf import __version__
+        from xdf import __version__
         paths = [self.paths['bravo'], self.paths['alpha'], self.paths['charlie']]
         self.manager.write_session(__version__, paths)
         # The installer started XDF with /ADFOPEN, the session's first document.
@@ -1377,7 +1377,7 @@ class BackgroundAgentTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        from adf.agent import Agent
+        from xdf.agent import Agent
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -1386,7 +1386,7 @@ class BackgroundAgentTests(unittest.TestCase):
                                      releases='http://127.0.0.1:9/releases')
         self.addCleanup(self.service.shutdown)
         without_smart_app_control(self)
-        self.opened = patch('adf.agent.open_adf').start()
+        self.opened = patch('xdf.agent.open_adf').start()
         self.addCleanup(patch.stopall)
         self.agent = Agent(self.settings, self.service)
         self.addCleanup(self.agent.toast.dismiss)
@@ -1400,7 +1400,7 @@ class BackgroundAgentTests(unittest.TestCase):
         self.service._set('ready')
 
     def test_agent_has_a_findable_hidden_window_and_a_tray_menu(self):
-        from adf import agent
+        from xdf import agent
         self.assertEqual(self.agent.windowTitle(), agent.TITLE)
         self.assertFalse(self.agent.isVisible())
         self.assertTrue(self.agent.tray.isVisible() or not QSystemTrayIcon.isSystemTrayAvailable())
@@ -1420,7 +1420,7 @@ class BackgroundAgentTests(unittest.TestCase):
         self.assertTrue(toast.isVisible())
         self.assertEqual(self.settings.value('updates/background_notified'), self.package.version)
         self.assertIsNone(toast.parentWidget())
-        from adf.update_toast import notification_screen
+        from xdf.update_toast import notification_screen
         area = notification_screen(self.agent.tray).availableGeometry()
         self.assertEqual(toast.resting_pos().x() + toast.width(), area.right() - 16)
         toast.proceed.click()
@@ -1460,7 +1460,7 @@ class BackgroundAgentTests(unittest.TestCase):
         self.assertFalse(self.agent.toast.isVisible())
 
     def test_an_update_snoozed_before_detection_is_not_recorded_as_notified(self):
-        from adf.update_toast import snooze
+        from xdf.update_toast import snooze
         snooze(self.settings)
         self.ready()
         self.assertFalse(self.agent.toast.isVisible())
@@ -1473,16 +1473,16 @@ class BackgroundAgentTests(unittest.TestCase):
         self.assertTrue(self.service.closed)
 
     def test_agent_stays_off_outside_installed_windows_builds(self):
-        from adf import agent
-        with patch('adf.agent.start') as start, patch('adf.agent.set_autostart') as autostart:
+        from xdf import agent
+        with patch('xdf.agent.start') as start, patch('xdf.agent.set_autostart') as autostart:
             agent.ensure(self.settings)
         start.assert_not_called()
         autostart.assert_not_called()
 
     def test_agent_is_found_and_closed_with_qts_native_display_name_suffix(self):
-        from adf import agent
+        from xdf import agent
         for title in (agent.TITLE, agent.TITLE + ' - XDF'):
-            with self.subTest(title=title), patch('adf.agent.sys.platform', 'win32'), \
+            with self.subTest(title=title), patch('xdf.agent.sys.platform', 'win32'), \
                  patch('ctypes.windll', create=True) as windll:
                 windll.user32.FindWindowW.side_effect = lambda _, name: 123 if name == title else 0
                 self.assertTrue(agent.running())

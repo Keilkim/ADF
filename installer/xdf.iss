@@ -99,7 +99,7 @@ Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Classes\ADF.Document\shell
 ; corner where the thumbnail handler already puts the mark.
 Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Classes\ADF.Document"; ValueType: string; ValueName: "TypeOverlay"; ValueData: ""
 Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Classes\.pdf\OpenWithProgids"; ValueType: none; ValueName: "ADF.Document"; Flags: uninsdeletevalue
-; ADF writes its own sign-in start for the background agent (adf/agent.py); uninstalling removes it.
+; ADF writes its own sign-in start for the background agent (xdf/agent.py); uninstalling removes it.
 Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ADF"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Classes\Applications\ADF.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "XDF"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "{code:GetRegistryPrefix}Software\Classes\Applications\ADF.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""

@@ -3,8 +3,8 @@ import sys
 
 import pytest
 
-from adf.pdf2hwpx.font_metrics import _face, _measured, glyph_width, hancom_family
-from adf.pdf2hwpx.hwpx_writer import HP, add_runs
+from xdf.pdf2hwpx.font_metrics import _face, _measured, glyph_width, hancom_family
+from xdf.pdf2hwpx.hwpx_writer import HP, add_runs
 
 windows = pytest.mark.skipif(sys.platform != 'win32', reason='installed Windows fonts')
 

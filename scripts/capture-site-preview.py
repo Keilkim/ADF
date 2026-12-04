@@ -13,11 +13,11 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from adf.app import MainWindow
-from adf.stamps import StampLibrary
-from adf.system_fonts import resolve_font_file
-from adf.theme import apply_theme
-from adf.brand import ACCENT_PDF
+from xdf.app import MainWindow
+from xdf.stamps import StampLibrary
+from xdf.system_fonts import resolve_font_file
+from xdf.theme import apply_theme
+from xdf.brand import ACCENT_PDF
 
 
 def capture():
@@ -68,7 +68,7 @@ def capture():
             page.insert_text((38, 78), '검토용', fontname='ko', fontsize=12, color=(.65, .22, .20))
             stamp_image = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=True).tobytes('png')
         settings = QSettings(str(folder / 'settings.ini'), QSettings.Format.IniFormat)
-        with patch('adf.app.QSettings', return_value=settings):
+        with patch('xdf.app.QSettings', return_value=settings):
             window = MainWindow(smoke=True)
         window.stamp_library = StampLibrary(folder / 'stamps.sqlite3')
         window.stamp_library.add('검토 확인 · 예시', stamp_image, 20)

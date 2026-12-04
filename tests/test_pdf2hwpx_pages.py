@@ -6,8 +6,8 @@ import zipfile
 import pymupdf
 from PIL import Image
 
-from adf.pdf2hwpx import convert_document, native_page
-from adf.pdf2hwpx.pdf_reader import font_name
+from xdf.pdf2hwpx import convert_document, native_page
+from xdf.pdf2hwpx.pdf_reader import font_name
 
 TEXT = ('The committee reviewed the proposal in detail and agreed that the pilot should start in two districts. '
         'Budget figures were revised after the second hearing, and the plan keeps the schedule. ')
@@ -141,7 +141,7 @@ def test_hancom_font_names_and_shadow_text():
 
 
 def test_cells_of_a_misread_grid_are_kept_inside_the_table():
-    from adf.pdf2hwpx.schema import sanitize_cells
+    from xdf.pdf2hwpx.schema import sanitize_cells
     cells = [dict(row=0, col=0, row_span=3, col_span=2), dict(row=0, col=2, row_span=1, col_span=1),
              dict(row=0, col=3, row_span=3, col_span=2), dict(row=1, col=1, row_span=1, col_span=1),
              dict(row=5, col=0, row_span=1, col_span=1)]
@@ -154,7 +154,7 @@ def test_cells_of_a_misread_grid_are_kept_inside_the_table():
 
 def test_an_unreadable_page_becomes_a_picture_and_the_document_still_converts(tmp_path, monkeypatch):
     import pymupdf
-    import adf.pdf2hwpx.convert as convert
+    import xdf.pdf2hwpx.convert as convert
     source = tmp_path / 'two.pdf'
     with pymupdf.open() as pdf:
         for text in ('First page', 'Second page'):

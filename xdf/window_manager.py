@@ -328,7 +328,7 @@ class WindowManager(QObject):
         host.activateWindow()
         self.host_activated(host)
 
-    # Requests from later XDF starts (adf.single_instance).
+    # Requests from later XDF starts (xdf.single_instance).
     def handle_request(self, request):
         """Queue a forwarded start; requests that arrive together open as one batch."""
         self.requests.append(dict(request))

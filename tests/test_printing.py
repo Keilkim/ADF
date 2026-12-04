@@ -16,10 +16,10 @@ from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
-from adf.app import MainWindow
-from adf.dialogs import PrintOptionsDialog, SplitDialog
-from adf.printing import print_pages, print_rect
-from adf.theme import STYLE
+from xdf.app import MainWindow
+from xdf.dialogs import PrintOptionsDialog, SplitDialog
+from xdf.printing import print_pages, print_rect
+from xdf.theme import STYLE
 
 
 class PrintGeometryTests(unittest.TestCase):
@@ -112,7 +112,7 @@ class PrintAndExtractTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted
 
         # Installed printers (and their colour defaults) must not leak in.
-        with patch.object(PrintOptionsDialog, 'exec', choose), patch('adf.app.QPrintDialog.exec', printer), \
+        with patch.object(PrintOptionsDialog, 'exec', choose), patch('xdf.app.QPrintDialog.exec', printer), \
              patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=[]):
             self.window.print_document()
         return output
@@ -178,7 +178,7 @@ class PrintAndExtractTests(unittest.TestCase):
             self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
         dialog.deleteLater()
         with patch.object(PrintOptionsDialog, 'exec', return_value=QDialog.DialogCode.Rejected), \
-             patch('adf.app.QPrintDialog.exec') as native:
+             patch('xdf.app.QPrintDialog.exec') as native:
             self.window.print_document()
             native.assert_not_called()
 
@@ -205,7 +205,7 @@ class PrintAndExtractTests(unittest.TestCase):
 
         with patch.object(PrintOptionsDialog, 'exec', choose), \
              patch.object(PrintOptionsDialog, 'configure', redirect), \
-             patch('adf.app.QPrintDialog.exec') as native, \
+             patch('xdf.app.QPrintDialog.exec') as native, \
              patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=['Test printer']):
             self.window.print_document()
             native.assert_not_called()

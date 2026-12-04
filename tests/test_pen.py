@@ -14,9 +14,9 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QInputDevice, QPointingDevice, QTabletEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from adf.app import MainWindow
-from adf.document import PdfDocument
-from adf.ink import read_ink
+from xdf.app import MainWindow
+from xdf.document import PdfDocument
+from xdf.ink import read_ink
 
 
 class PenTests(unittest.TestCase):
@@ -448,7 +448,7 @@ class PenTests(unittest.TestCase):
         self.assertEqual(self.window.document.revision, revision)
 
     def test_three_pen_kinds_and_brush_appearance_on_rotated_crop(self):
-        from adf.ink import KINDS
+        from xdf.ink import KINDS
         for index, kind in enumerate(KINDS):
             self.window.pen_menu.kind.setCurrentIndex(index)
             self.assertEqual(self.window.view.pen.kind, kind)
@@ -620,7 +620,7 @@ class PenTests(unittest.TestCase):
         doc = self.window.document
         before = doc.doc[0].get_pixmap().samples
         revision = doc.revision
-        with patch('adf.ink.write_ink', side_effect=OSError('failed')):
+        with patch('xdf.ink.write_ink', side_effect=OSError('failed')):
             with self.assertRaises(OSError):
                 doc.erase_ink(0, [((100, 80), (100, 120))], 4)
         self.assertEqual(doc.revision, revision)
@@ -674,7 +674,7 @@ class PenTests(unittest.TestCase):
         self.assertFalse(self.window.document.can_redo)
 
     def test_eraser_rolls_back_when_a_later_replacement_fails_after_creation(self):
-        from adf.ink import write_ink
+        from xdf.ink import write_ink
         document = self.window.document
         for y in (80, 100):
             document.add_ink(0, [[(20, y), (180, y)]], '#232323', 2)
@@ -690,7 +690,7 @@ class PenTests(unittest.TestCase):
                 raise OSError('replacement failed after creation')
             return written[-1]
 
-        with patch('adf.ink.write_ink', side_effect=fail_after_creating):
+        with patch('xdf.ink.write_ink', side_effect=fail_after_creating):
             with self.assertRaises(OSError):
                 document.erase_ink(0, [((100, 60), (100, 120))], 5)
         self.assertEqual(len(written), 2)
@@ -734,7 +734,7 @@ class PenTests(unittest.TestCase):
         restricted = self.root/'erase-readonly.pdf'
         with pymupdf.open() as pdf:
             page = pdf.new_page()
-            from adf.ink import write_ink
+            from xdf.ink import write_ink
             write_ink(page, [[(30, 40), (100, 40)]], '#252525', 3)
             pdf.save(restricted, encryption=pymupdf.PDF_ENCRYPT_AES_256,
                      owner_pw='owner', user_pw='reader', permissions=pymupdf.PDF_PERM_PRINT)
@@ -894,7 +894,7 @@ class InkHistoryTests(unittest.TestCase):
         self.assertIn('OtherAppData', self.document.doc.xref_get_keys(xref))
 
     def test_unrecordable_written_ink_falls_back_to_snapshot(self):
-        from adf.ink_history import _InkObject
+        from xdf.ink_history import _InkObject
         self.open_new()
         document = self.document
         xref = document.add_ink(0, [[(20, 45), (90, 65)]], '#171717', 1)

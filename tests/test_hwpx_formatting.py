@@ -7,9 +7,9 @@ import pymupdf
 import pytest
 from hwpx import HwpxDocument
 
-from adf.pdf2hwpx import ConversionError, convert_document, native_page, validate_page, verify_package, write_page
-from adf.pdf2hwpx.pdf_reader import PdfFormatting
-from adf.pdf2hwpx.reconcile import reuse_native_formatting
+from xdf.pdf2hwpx import ConversionError, convert_document, native_page, validate_page, verify_package, write_page
+from xdf.pdf2hwpx.pdf_reader import PdfFormatting
+from xdf.pdf2hwpx.reconcile import reuse_native_formatting
 
 HH = '{http://www.hancom.co.kr/hwpml/2011/head}'
 

@@ -15,10 +15,10 @@ from PySide6.QtGui import QColor, QDrag, QDragEnterEvent, QDragMoveEvent, QDropE
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QRadioButton, QToolTip
 
-from adf.app import ADFApplication, MainWindow
-from adf.tabs import DocumentHost, TabSpinner
-from adf.updates import Package
-from adf.window_manager import ALREADY_OPEN, WindowManager
+from xdf.app import ADFApplication, MainWindow
+from xdf.tabs import DocumentHost, TabSpinner
+from xdf.updates import Package
+from xdf.window_manager import ALREADY_OPEN, WindowManager
 
 
 class FakeService(QObject):
@@ -67,7 +67,7 @@ def choosing(text, record):
         def exec(self, *args):
             record.append([action.text() for action in self.actions()])
             return next((action for action in self.actions() if action.text() == text), None)
-    return patch('adf.app.QMenu', Menu)
+    return patch('xdf.app.QMenu', Menu)
 
 
 class TabTests(unittest.TestCase):
@@ -76,11 +76,11 @@ class TabTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
         cls.app.setStyle('Fusion')
-        from adf.theme import STYLE
+        from xdf.theme import STYLE
         cls.app.setStyleSheet(STYLE)
 
     def setUp(self):
-        for target, value in [('adf.fullscreen.motion_enabled', False), ('adf.agent.running', False)]:
+        for target, value in [('xdf.fullscreen.motion_enabled', False), ('xdf.agent.running', False)]:
             patcher = patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -150,7 +150,7 @@ class TabTests(unittest.TestCase):
         return tabs
 
     def slow_reads(self, chunk=2048, delay=0.01):
-        for target, value in [('adf.loading.READ_CHUNK', chunk), ('adf.loading.READ_CHUNK_DELAY', delay)]:
+        for target, value in [('xdf.loading.READ_CHUNK', chunk), ('xdf.loading.READ_CHUNK_DELAY', delay)]:
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -275,7 +275,7 @@ class TabTests(unittest.TestCase):
         self.assertEqual(self.host.tabs(), [first, second])
         empty = QPoint(bar.tabRect(1).right() + 40, bar.height() // 2)
         bar.resize(bar.tabRect(1).right() + 120, bar.height())
-        with patch('adf.app.QFileDialog.getOpenFileNames', return_value=([self.paths['delta']], '')):
+        with patch('xdf.app.QFileDialog.getOpenFileNames', return_value=([self.paths['delta']], '')):
             QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, pos=empty)
         self.wait_loaded(self.host.tabs())
         self.assertEqual([tab.document.page_count for tab in self.host.tabs()], [2, 3, 5])
@@ -555,7 +555,7 @@ class TabTests(unittest.TestCase):
     def test_one_update_notifier_handed_over_when_its_tab_closes(self):
         service = FakeService()
         self.addCleanup(service.deleteLater)
-        with patch('adf.agent.ensure') as ensure:
+        with patch('xdf.agent.ensure') as ensure:
             self.manager.ensure_updates(service)
             self.manager.ensure_updates()
         self.assertEqual(service.started, 1)
@@ -615,7 +615,7 @@ class TabTests(unittest.TestCase):
         return other, tabs
 
     def test_tear_off_and_drop_decisions(self):
-        from adf.tabs import TAB_MIME, drag_outcome, dragged_tab, tab_mime, tear_off_distance, tears_off
+        from xdf.tabs import TAB_MIME, drag_outcome, dragged_tab, tab_mime, tear_off_distance, tears_off
         self.assertEqual(tear_off_distance(30, 4), 15 + 24)
         self.assertEqual(tear_off_distance(30, 10), 15 + 30)
         self.assertFalse(tears_off(15 + 39, 30, 4))
@@ -726,7 +726,7 @@ class TabTests(unittest.TestCase):
         self.assertEqual(self.host.tabs(), [first, second, third], 'dropped on its own place')
 
     def test_a_busy_tab_refuses_to_move(self):
-        from adf.window_manager import MOVE_REFUSED
+        from xdf.window_manager import MOVE_REFUSED
         first, second = self.open('alpha', 'bravo', origin=self.home)
         other, (delta,) = self.second_host('delta')
         second.worker = object()
@@ -825,7 +825,7 @@ class TabTests(unittest.TestCase):
 
     def test_tab_drag_from_the_bar(self):
         from PySide6.QtGui import QDrag
-        from adf.tabs import TAB_MIME
+        from xdf.tabs import TAB_MIME
         first, second, third = self.open('alpha', 'bravo', 'charlie', origin=self.home)
         bar = self.host.bar
         seen = []
@@ -839,7 +839,7 @@ class TabTests(unittest.TestCase):
             return exec_
         # Esc during the drag: the button is still down, the tab comes back.
         with patch.object(QDrag, 'exec', fake_exec(Qt.DropAction.IgnoreAction)), \
-                patch('adf.tabs.left_button_down', return_value=True):
+                patch('xdf.tabs.left_button_down', return_value=True):
             bar.drag_tab(second)
         self.assertEqual(seen, [(False, True, False, 320)])
         self.assertEqual(self.host.tabs(), [first, second, third])
@@ -848,15 +848,15 @@ class TabTests(unittest.TestCase):
         self.assertEqual(len(self.manager.hosts), 1)
         # Released over an XDF window that did not take it: back as well.
         with patch.object(QDrag, 'exec', fake_exec(Qt.DropAction.IgnoreAction)), \
-                patch('adf.tabs.left_button_down', return_value=False), \
-                patch('adf.tabs.QApplication.topLevelAt', return_value=self.host):
+                patch('xdf.tabs.left_button_down', return_value=False), \
+                patch('xdf.tabs.QApplication.topLevelAt', return_value=self.host):
             bar.drag_tab(second)
         self.assertEqual(self.host.tabs(), [first, second, third])
         self.assertTrue(bar.isTabVisible(1))
         # Released over the desktop: a new window.
         with patch.object(QDrag, 'exec', fake_exec(Qt.DropAction.IgnoreAction)), \
-                patch('adf.tabs.left_button_down', return_value=False), \
-                patch('adf.tabs.QApplication.topLevelAt', return_value=None):
+                patch('xdf.tabs.left_button_down', return_value=False), \
+                patch('xdf.tabs.QApplication.topLevelAt', return_value=None):
             bar.drag_tab(second)
         self.assertEqual(self.host.tabs(), [first, third])
         self.assertEqual(len(self.manager.hosts), 2)
@@ -897,7 +897,7 @@ class TabTests(unittest.TestCase):
 
     def test_tab_dropped_on_another_window(self):
         from PySide6.QtGui import QDragMoveEvent
-        from adf.tabs import tab_mime
+        from xdf.tabs import tab_mime
         first, second = self.open('alpha', 'bravo', origin=self.home)
         other, (charlie, delta) = self.second_host('charlie', 'delta')
         mime = tab_mime(second)
@@ -929,7 +929,7 @@ class TabTests(unittest.TestCase):
             self.assertEqual(target.drop_index, 1)
             self.assertEqual(target.indicator_x(1), target.tabRect(1).left())
             image = target.grab().toImage()
-            from adf.brand import ACCENT
+            from xdf.brand import ACCENT
             self.assertEqual(image.pixelColor(target.tabRect(1).left(), target.height()//2).name(), QColor(ACCENT).name())
             drop = event(QDropEvent, at)
             target.dropEvent(drop)

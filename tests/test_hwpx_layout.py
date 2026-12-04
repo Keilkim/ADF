@@ -7,8 +7,8 @@ import pymupdf
 from PIL import Image
 from hwpx import HwpxDocument
 
-from adf.pdf2hwpx import convert_document, native_page
-from adf.pdf2hwpx.pdf_reader import font_name, letter_spacing
+from xdf.pdf2hwpx import convert_document, native_page
+from xdf.pdf2hwpx.pdf_reader import font_name, letter_spacing
 
 LINES = ['  First paragraph line that reaches the right edge of', 'the text column and wraps once here.',
          'Second paragraph after a gap.']

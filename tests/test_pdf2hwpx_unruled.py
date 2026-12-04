@@ -1,7 +1,7 @@
 """Tables drawn without cell borders are found from how the text is lined up."""
 import pymupdf
 
-from adf.pdf2hwpx import native_page
+from xdf.pdf2hwpx import native_page
 
 ROWS = [('Method', 'Mechanism', 'Paradigm'), ('PoT', 'Delegated', 'Hybrid comments'), ('PAL', 'Delegated', 'Program-aided'),
         ('SATLM', 'Formal', 'SAT solving'), ('ReProver', 'Formal', 'Lean search'), ('NExT', 'Iterative', 'Traces')]

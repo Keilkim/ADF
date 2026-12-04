@@ -13,9 +13,9 @@ from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTabWidget, QProgressDialog
 
-from adf import __version__
-from adf.app import MainWindow
-from adf.help_widgets import HelpDialog
+from xdf import __version__
+from xdf.app import MainWindow
+from xdf.help_widgets import HelpDialog
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,7 +44,7 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
 
     def test_offline_search_original_license_and_independent_windows(self):
-        with patch('adf.help_widgets.QDesktopServices.openUrl') as external:
+        with patch('xdf.help_widgets.QDesktopServices.openUrl') as external:
             self.window.actions['help'].trigger()
             dialog = self.window.help_dialogs['guide']
             self.assertTrue(dialog.isVisible())
@@ -100,17 +100,17 @@ class HelpTests(unittest.TestCase):
             (root/'SOURCES').mkdir()
             for prefix in ('ADF-Source', 'ADF-ThirdParty-Sources'):
                 with zipfile.ZipFile(root/f'SOURCES/{prefix}-{__version__}.zip', 'w') as archive:
-                    archive.writestr('ADF/main.py', 'print("로컬 소스")\n')
+                    archive.writestr('xdf/main.py', 'print("로컬 소스")\n')
             installed = HelpDialog(root, 'sources', self.window)
             self.assertTrue(installed.sources_available)
-            with patch('adf.help_widgets.QDesktopServices.openUrl') as external:
+            with patch('xdf.help_widgets.QDesktopServices.openUrl') as external:
                 installed.show()
                 browser = installed.source_browser
                 item = browser.tree.findItems('main.py', Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive)[0]
                 browser.tree.setCurrentItem(item)
                 self.assertEqual(browser.preview.toPlainText(), 'print("로컬 소스")\n')
                 saved = root/'saved.py'
-                with patch('adf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(saved), '')):
+                with patch('xdf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(saved), '')):
                     browser.save_button.click()
                 self.assertEqual(saved.read_text(encoding='utf-8'), 'print("로컬 소스")\n')
                 self.assertIn('저장했습니다', browser.status.text())
@@ -131,7 +131,7 @@ class HelpTests(unittest.TestCase):
 
     def test_first_run_tour_skip_persists_and_help_replays_every_step(self):
         from PySide6.QtCore import QSettings
-        from adf.intro_widgets import STEPS
+        from xdf.intro_widgets import STEPS
         original = self.window.settings
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory)/'first-run.ini')
@@ -179,7 +179,7 @@ class HelpTests(unittest.TestCase):
         self.assertIsNone(self.window.intro_dialog)
 
     def test_cancel_source_copy_preserves_existing_file(self):
-        from adf.source_widgets import SourceBrowser
+        from xdf.source_widgets import SourceBrowser
         with tempfile.TemporaryDirectory(prefix='adf-source-copy-') as directory:
             root = Path(directory)
             with zipfile.ZipFile(root/'source.zip', 'w') as archive:
@@ -193,7 +193,7 @@ class HelpTests(unittest.TestCase):
                 self.assertIsInstance(dialog, QProgressDialog)
                 dialog.cancel()
                 canceled.append(True)
-            with patch('adf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(destination), '')):
+            with patch('xdf.source_widgets.QFileDialog.getSaveFileName', return_value=(str(destination), '')):
                 QTimer.singleShot(0, cancel)
                 browser.save_button.click()
             self.assertTrue(canceled)

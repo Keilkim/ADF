@@ -176,11 +176,14 @@ class ThumbnailList(QListWidget):
         super().clearSelection()
 
     def scrollToItem(self, item, hint=QAbstractItemView.ScrollHint.EnsureVisible):
-        if item is not None and not self.visualItemRect(item).isValid():
-            # A batched icon view ignores a jump to a row it has not placed yet.
-            self.setLayoutMode(QListView.LayoutMode.SinglePass)
-            self.doItemsLayout()
-            self.setLayoutMode(QListView.LayoutMode.Batched)
+        if item is not None:
+            if not self.visualItemRect(item).isValid():
+                # A batched icon view ignores a jump to a row it has not placed yet.
+                self.setLayoutMode(QListView.LayoutMode.SinglePass)
+                self.doItemsLayout()
+                self.setLayoutMode(QListView.LayoutMode.Batched)
+            # The item's rectangle can be ready before the scrollbar range expands.
+            self.updateGeometries()
         super().scrollToItem(item, hint)
 
     def _schedule(self, *_):

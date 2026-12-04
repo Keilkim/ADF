@@ -1,6 +1,6 @@
 """Physical page slots: the examples requested for left/right starts."""
 import unittest
-from adf.page_layout import spread_groups, page_side
+from xdf.page_layout import spread_groups, page_side
 
 
 class SpreadLayoutTests(unittest.TestCase):

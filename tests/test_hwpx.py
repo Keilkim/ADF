@@ -15,10 +15,10 @@ import pytest
 from PIL import Image
 from hwpx import HwpxDocument
 
-from adf.pdf2hwpx import ConversionError, GeminiClient, DEFAULT_MODEL, convert_document, native_page, validate_page
-from adf.pdf2hwpx.ai import request_json, service_url
-from adf.hwpx_credentials import create_bundle, load_bundle
-from adf.hwpx_export import hwpx_worker
+from xdf.pdf2hwpx import ConversionError, GeminiClient, DEFAULT_MODEL, convert_document, native_page, validate_page
+from xdf.pdf2hwpx.ai import request_json, service_url
+from xdf.hwpx_credentials import create_bundle, load_bundle
+from xdf.hwpx_export import hwpx_worker
 
 
 def sample_pdf(path, rotated=False):
@@ -173,7 +173,7 @@ def test_api_header_hides_key_from_url_and_bounded_structured_generation():
     payload = dict(blocks=[], warnings=[])
     response = dict(candidates=[dict(finishReason='STOP', content=dict(parts=[dict(text=json.dumps(payload))]))],
                     usageMetadata=dict(promptTokenCount=10, candidatesTokenCount=2, thoughtsTokenCount=1))
-    with patch('adf.pdf2hwpx.ai.request_json', return_value=response) as request:
+    with patch('xdf.pdf2hwpx.ai.request_json', return_value=response) as request:
         page, usage = client.extract(b'not-real-image', dict(blocks=[]))
     args, kwargs = request.call_args
     assert key not in args[0]
@@ -189,14 +189,14 @@ def test_api_errors_never_echo_provider_body_or_key():
     key = 'FAKE_SECRET_DO_NOT_LOG'
     opener = type('Opener', (), {'open': lambda *args, **kwargs: (_ for _ in ()).throw(
         urllib.error.HTTPError('https://example.test', 403, key, {}, io.BytesIO(key.encode())))})()
-    with patch('adf.pdf2hwpx.ai.urllib.request.build_opener', return_value=opener):
+    with patch('xdf.pdf2hwpx.ai.urllib.request.build_opener', return_value=opener):
         with pytest.raises(ConversionError) as raised:
             request_json('https://example.test', headers={'x-goog-api-key': key})
     assert key not in str(raised.value)
 
 
 def test_truncated_response_fails_before_writing_a_document():
-    with patch('adf.pdf2hwpx.ai.request_json', return_value=dict(candidates=[dict(finishReason='MAX_TOKENS')])):
+    with patch('xdf.pdf2hwpx.ai.request_json', return_value=dict(candidates=[dict(finishReason='MAX_TOKENS')])):
         with pytest.raises(ConversionError):
             GeminiClient('FAKE_KEY').extract(b'image', {})
 
@@ -218,7 +218,7 @@ def test_credential_bundle_encrypts_plaintext_and_authenticates_changes(tmp_path
 def test_worker_sanitizes_unexpected_errors(tmp_path):
     task = tmp_path / 'task.json'
     task.write_text(json.dumps(dict(options=dict(provider='gemini', model=DEFAULT_MODEL))), encoding='utf-8')
-    with patch('adf.hwpx_export.make_client', side_effect=RuntimeError('FAKE_SECRET_PROVIDER_BODY')):
+    with patch('xdf.hwpx_export.make_client', side_effect=RuntimeError('FAKE_SECRET_PROVIDER_BODY')):
         assert hwpx_worker(task) == 1
     assert 'FAKE_SECRET_PROVIDER_BODY' not in (tmp_path / 'result.json').read_text(encoding='utf-8')
 
@@ -230,7 +230,7 @@ def test_relay_rejects_insecure_or_secret_bearing_urls(url):
 
 
 def test_publication_refuses_existing_file_and_rolls_back_batch(tmp_path):
-    from adf.hwpx_widgets import publish_hwpx
+    from xdf.hwpx_widgets import publish_hwpx
     folder = tmp_path / 'job'
     folder.mkdir()
     (folder / 'output.hwpx').write_bytes(b'hwpx')
@@ -246,7 +246,7 @@ def test_publication_refuses_existing_file_and_rolls_back_batch(tmp_path):
         if str(target).endswith('.json'):
             raise OSError('Test interrupted publication')
         link(source, target)
-    with patch('adf.hwpx_widgets.os.link', side_effect=fail_report):
+    with patch('xdf.hwpx_widgets.os.link', side_effect=fail_report):
         with pytest.raises(OSError):
             publish_hwpx(folder, destination)
     assert not destination.exists()

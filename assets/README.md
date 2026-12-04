@@ -13,9 +13,9 @@
 - 메인 로고·작은 아이콘 미리보기: [xdf-logo-preview.html](xdf-logo-preview.html), [PNG](xdf-logo-preview.png)
 - 사용한 프롬프트와 제작 기록: [xdf-logo-design.txt](xdf-logo-design.txt)
 
-`scripts/make-icon.py`는 메인 로고와 심볼을 독립된 원본으로 읽어 각 플랫폼의 PNG·ICO·ICNS와 홈페이지·폰트 비교 화면의 SVG를 내보냅니다. 빌드할 때 심볼을 전체 로고로 덮어쓰지 않으며, SVG에 지정된 색상을 보존합니다. 앱의 컬러는 `adf/brand.py`, 홈페이지의 컬러는 `site/styles.css`의 CSS 변수에서 관리합니다. 작은 글자와 흰 글자의 버튼에는 더 진한 주홍색을, 선택·호버 배경에는 옅은 주홍색을 사용합니다.
+`scripts/make-icon.py`는 메인 로고와 심볼을 독립된 원본으로 읽어 각 플랫폼의 PNG·ICO·ICNS와 홈페이지·폰트 비교 화면의 SVG를 내보냅니다. 빌드할 때 심볼을 전체 로고로 덮어쓰지 않으며, SVG에 지정된 색상을 보존합니다. 앱의 컬러는 `xdf/brand.py`, 홈페이지의 컬러는 `site/styles.css`의 CSS 변수에서 관리합니다. 작은 글자와 흰 글자의 버튼에는 더 진한 주홍색을, 선택·호버 배경에는 옅은 주홍색을 사용합니다.
 
-기존 `adf-mark-reference.png`와 `adf-icon-source.png`는 이전 디자인의 보관 자료이며 제품 로고로 사용하지 않습니다. 기존 사용자의 설정·도장 보관함·PDF 편집 기록·자동 업데이트와 이어지도록 내부 저장 식별자와 릴리즈 파일명은 유지합니다. 사용자에게 보이는 제품명·설치 화면·바로가기·탐색기 메뉴는 XDF입니다.
+기존 `xdf-legacy-mark-reference.png`와 `xdf-legacy-icon-source.png`는 이전 디자인의 보관 자료이며 제품 로고로 사용하지 않습니다. 기존 사용자의 설정·도장 보관함·PDF 편집 기록·자동 업데이트와 이어지도록 내부 저장 식별자와 릴리즈 파일명은 유지합니다. 사용자에게 보이는 제품명·설치 화면·바로가기·탐색기 메뉴는 XDF입니다.
 
 선택하지 않은 두 번째 시안과 벡터는 `brand-exploration/xdf-wordmark-refined.png`와 `brand-exploration/xdf-wordmark-refined.svg`에 보관합니다.
 

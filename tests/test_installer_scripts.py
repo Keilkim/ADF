@@ -10,7 +10,7 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ISS = (ROOT/'installer/adf.iss').read_text(encoding='utf-8-sig')
+ISS = (ROOT/'installer/xdf.iss').read_text(encoding='utf-8-sig')
 
 
 def section(name):
@@ -31,7 +31,7 @@ def test_uninstall_deletes_only_the_downloaded_updates():
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows installer')
 def test_uninstall_deletes_the_folder_the_app_downloads_updates_to():
-    app = (ROOT/'adf/app.py').read_text(encoding='utf-8')
+    app = (ROOT/'xdf/app.py').read_text(encoding='utf-8')
     assert "writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'updates'" in app
     names = [re.search(rf"app\.set{kind}Name\('([^']+)'\)", app).group(1) for kind in ('Organization', 'Application')]
     script = ('import sys; from PySide6.QtCore import QCoreApplication as A, QStandardPaths as P; '

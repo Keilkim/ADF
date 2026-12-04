@@ -46,7 +46,7 @@ def file_manifest(folder, version):
 
 
 def cleaned_by_installer(path):
-    """Other versions of these are deleted after installing (CurStepChanged in installer/adf.iss)."""
+    """Other versions of these are deleted after installing (CurStepChanged in installer/xdf.iss)."""
     return bool(re.fullmatch(r'_internal/SOURCES/ADF-(?:Source|ThirdParty-Sources)-\d+\.\d+\.\d+\.zip'
                              r'|ADFShell-\d+\.\d+\.\d+\.dll', path))
 
@@ -63,7 +63,7 @@ def plan(base, new):
     ship, copy = [], []
     for path, meta in current.items():
         if re.fullmatch(r'ADFShell-[^/]+\.dll', path):
-            continue  # installer/adf.iss always installs this version's Explorer DLL.
+            continue  # installer/xdf.iss always installs this version's Explorer DLL.
         if old.get(path, {}).get('sha256') == meta['sha256']:
             continue
         if meta['sha256'] in sources:
@@ -179,7 +179,7 @@ def main():
         (folder/'checks.iss').write_text(checks, encoding='utf-8')
         command = [str(args.iscc), '/Qp', f'/DPatchFrom={base}', f'/DPatchDir={folder}',
                    f'/DAppVersion={args.version}', f'/DAppBuildDir={args.build.resolve()}',
-                   f'/O{args.output.resolve()}', str(ROOT/'installer/adf.iss')]
+                   f'/O{args.output.resolve()}', str(ROOT/'installer/xdf.iss')]
         subprocess.run(command, check=True)
         patch = args.output/f'ADF-Update-{base}-to-{args.version}.exe'
         print(f'{patch.name}: {len(ship)} files, {len(copy)} reused, {len(delete)} removed, '

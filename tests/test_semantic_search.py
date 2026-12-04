@@ -16,10 +16,10 @@ from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf import search_worker, semantic_search
-from adf.app import MainWindow
-from adf.semantic_search import Encoder, available, page_passages, rank
-from adf.search_worker import SearchEngine, SearchService
+from xdf import search_worker, semantic_search
+from xdf.app import MainWindow
+from xdf.semantic_search import Encoder, available, page_passages, rank
+from xdf.search_worker import SearchEngine, SearchService
 
 MODEL = available()
 RUNTIME = MODEL and find_spec('onnxruntime') is not None and find_spec('sentencepiece') is not None
@@ -96,7 +96,7 @@ def worker_command(encoder='KeywordEncoder', **settings):
         f'import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); '
         f'from test_semantic_search import {encoder}; '
         + ''.join(f'{encoder}.{name} = {value!r}; ' for name, value in settings.items()) +
-        'from adf import semantic_search; from adf.search_worker import search_worker; '
+        'from xdf import semantic_search; from xdf.search_worker import search_worker; '
         f'semantic_search.Encoder = {encoder}; raise SystemExit(search_worker(sys.argv[1]))'
     )
     return [sys.executable, '-c', child]
@@ -223,7 +223,7 @@ class SearchBarTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         paragraph_pdf(self.root/'source.pdf')
         self.service = SearchService(command=worker_command())
-        patcher = patch('adf.search_worker.search_service', return_value=self.service)
+        patcher = patch('xdf.search_worker.search_service', return_value=self.service)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.read_passages = []
@@ -510,8 +510,8 @@ class TabSearchTests(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self):
-        from adf.window_manager import WindowManager
-        for target, value in [('adf.fullscreen.motion_enabled', False), ('adf.agent.running', False)]:
+        from xdf.window_manager import WindowManager
+        for target, value in [('xdf.fullscreen.motion_enabled', False), ('xdf.agent.running', False)]:
             patcher = patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -522,7 +522,7 @@ class TabSearchTests(unittest.TestCase):
         self.release = self.root/'release'
         self.service = SearchService(command=worker_command('StubEncoder', LOG=str(self.log),
                                                             RELEASE=str(self.release)))
-        patcher = patch('adf.search_worker.search_service', return_value=self.service)
+        patcher = patch('xdf.search_worker.search_service', return_value=self.service)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.quitting = []
@@ -544,7 +544,7 @@ class TabSearchTests(unittest.TestCase):
         self.quitting.append(True)
 
     def tearDown(self):
-        from adf.tabs import DocumentHost
+        from xdf.tabs import DocumentHost
         with patch.object(MainWindow, 'maybe_save', return_value=True), \
                 patch.object(DocumentHost, 'ask_dirty_tabs', return_value='each'):
             for host in list(self.manager.hosts):
@@ -598,7 +598,7 @@ class TabSearchTests(unittest.TestCase):
 @unittest.skipUnless(MODEL, 'Run scripts/prepare-ocr.py for the search model')
 class BundledModelSearchTests(unittest.TestCase):
     def test_release_check_finds_a_paraphrase_with_the_real_model(self):
-        from adf.release_checks import check_semantic_search
+        from xdf.release_checks import check_semantic_search
         app = QApplication.instance() or QApplication([])
         app.setQuitOnLastWindowClosed(False)
         with tempfile.TemporaryDirectory(prefix='adf-semantic-release-') as directory:
@@ -624,7 +624,7 @@ class RealModelServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='adf-semantic-real-') as directory:
             paragraph_pdf(Path(directory)/'source.pdf')
             service = SearchService()
-            with patch('adf.search_worker.search_service', return_value=service):
+            with patch('xdf.search_worker.search_service', return_value=service):
                 window = MainWindow(smoke=True)
                 try:
                     window.show()

@@ -13,10 +13,10 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from adf.document import PdfDocument
-from adf.snapping import SnapIndex
-from adf.text_groups import text_group_at
-from adf.viewer import PdfView
+from xdf.document import PdfDocument
+from xdf.snapping import SnapIndex
+from xdf.text_groups import text_group_at
+from xdf.viewer import PdfView
 
 
 def test_move_edges_centers_nearest_target_and_threshold():

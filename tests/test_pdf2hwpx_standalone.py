@@ -7,7 +7,7 @@ import sys
 
 import pymupdf
 
-PACKAGE = Path(__file__).resolve().parents[1] / 'adf' / 'pdf2hwpx'
+PACKAGE = Path(__file__).resolve().parents[1] / 'xdf' / 'pdf2hwpx'
 
 
 def test_package_imports_nothing_from_the_app():
@@ -16,9 +16,9 @@ def test_package_imports_nothing_from_the_app():
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 assert node.level <= 1, f'{path.name} imports outside the package: {ast.unparse(node)}'
-                assert not (node.module or '').startswith('adf'), f'{path.name}: {ast.unparse(node)}'
+                assert not (node.module or '').startswith('xdf'), f'{path.name}: {ast.unparse(node)}'
             elif isinstance(node, ast.Import):
-                assert not any(alias.name.startswith('adf') for alias in node.names), f'{path.name}'
+                assert not any(alias.name.startswith('xdf') for alias in node.names), f'{path.name}'
 
 
 def test_copied_package_converts_a_pdf_from_the_command_line(tmp_path):

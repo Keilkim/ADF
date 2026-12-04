@@ -57,7 +57,9 @@ jobs:
 
       - name: Exercise the packaged app
         run: |
-          app=dist/ADF.app/Contents/MacOS/ADF
+          name=XDF
+          if [[ ! -d xdf ]]; then name=ADF; fi
+          app="dist/$name.app/Contents/MacOS/$name"
           mkdir -p .tools/verification/smoke-macos
           "$app" --smoke-test "$PWD/.tools/verification/smoke-macos/smoke.json"
           .venv/bin/python scripts/test-frozen-worker.py "$app" --report .tools/verification/worker-macos.json

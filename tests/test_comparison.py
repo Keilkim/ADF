@@ -11,8 +11,8 @@ import unittest
 import pymupdf
 from PIL import Image
 
-from adf.comparison import compare_documents
-from adf.document import _open_pdf
+from xdf.comparison import compare_documents
+from xdf.document import _open_pdf
 
 
 def document(labels):
