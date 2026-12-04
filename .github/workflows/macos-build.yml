@@ -1,0 +1,62 @@
+name: macOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Commit or tag to verify (defaults to this workflow's commit)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Check out the release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python for Apple Silicon
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12.10'
+          architecture: arm64
+
+      - name: Prepare dependencies and OCR models
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          .venv/bin/python scripts/prepare-ocr.py
+
+      - name: Test on macOS
+        run: |
+          mkdir -p .tools/verification
+          .venv/bin/python -m pytest -q --junitxml=.tools/verification/tests.xml
+
+      - name: Build and verify the test DMG
+        run: bash scripts/build-macos.sh
+
+      - name: Exercise the packaged app
+        run: |
+          app=dist/ADF.app/Contents/MacOS/ADF
+          "$app" --smoke-test "$PWD/.tools/verification/smoke-macos/smoke.json"
+          .venv/bin/python scripts/test-frozen-worker.py "$app" --report .tools/verification/worker-macos.json
+          .venv/bin/python scripts/test-frozen-hwpx.py "$app" --report .tools/verification/hwpx-macos.json
+
+      - name: Retain verification records
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: XDF-macOS-checks-${{ github.run_id }}
+          path: .tools/verification/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
