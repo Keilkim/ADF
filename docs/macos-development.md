@@ -1,5 +1,18 @@
 # Mac에서 개발 이어가기
 
+## GitHub Actions에서 서명·공증하기
+
+기존 맥북에서 서명 자료를 한 번 등록하면 GitHub의 Apple Silicon 실행기가 앱과 DMG에 Developer ID로 서명하고 Apple 공증을 받습니다. 등록 대상은 `Keilkim/ADF`의 `macos-signing` 환경입니다.
+
+1. 맥북의 키체인 접근에서 **나의 인증서**에 있는 **Developer ID Application** 인증서와 그 개인 키를 함께 선택해 암호를 건 `.p12`로 내보냅니다.
+2. App Store Connect의 **사용자 및 액세스 → 통합 → 팀 키**에서 공증에 사용할 팀 API 키의 `.p8`, Key ID, Issuer ID를 준비합니다. [Apple 공증 자격 증명 안내](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+3. 저장소 관리자 계정으로 GitHub CLI에 로그인한 맥북에서 최신 `main`을 받은 다음 아래 명령을 실행합니다. 파일 경로는 실제 위치로 바꾸세요. 스크립트는 내보내기 암호를 숨겨 입력받아 GitHub 환경 비밀로 등록합니다.
+
+```bash
+git pull --ff-only origin main
+bash scripts/configure-macos-signing.sh "/경로/XDF-Developer-ID.p12" "/경로/AuthKey_KEYID.p8"
+```
+
 2026-09-10 기준 인수인계입니다. Apple Silicon(arm64) Mac의 macOS 26.3.1에서 소스 검사, 앱 번들·DMG 빌드, 패키지 정적 검사와 설치 앱 검사를 수행했습니다. 결과와 남은 항목은 [현재 검증과 배포 상태](#현재-검증과-배포-상태)에 있습니다. 현재 공개된 0.3.24 설치 파일은 Windows용입니다.
 
 ## 지원 범위
