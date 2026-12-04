@@ -1,4 +1,4 @@
-# ADF Explorer extension
+# XDF Explorer extension
 
 `ADFShell.dll` is a native x64 COM DLL with two classes: a context menu
 (`IShellExtInit`, `IContextMenu`) and a PDF thumbnail handler
@@ -27,7 +27,7 @@ SystemFileAssociations\.pdf\shellex\{E357FCCD-A995-4576-B01F-234630154E96}
 ```
 
 The installer writes the thumbnail slot only when it is empty or already
-ADF's, so another program's PDF thumbnail handler keeps its place.
+XDF's, so another program's PDF thumbnail handler keeps its place.
 
 The association supplements the user's existing PDF default application.
 No `DllRegisterServer` or self-registration is used. On Windows 10 the commands
@@ -35,7 +35,7 @@ appear in the normal Explorer context menu. Windows 11 exposes this classic
 `IContextMenu` extension through **Show more options**. This DLL does not claim
 integration with the Windows 11 abbreviated first menu.
 
-| Complete Explorer selection | ADF command |
+| Complete Explorer selection | XDF command |
 | --- | --- |
 | One existing PDF file | XDF로 PDF 분할… |
 | Two or more existing PDF files | XDF로 PDF 병합… |
@@ -56,15 +56,15 @@ consumes the request. The bounds are 4,096 files and 8 MiB per request.
 Explorer runs stream-based thumbnail handlers in its isolated thumbnail
 process. The handler copies the stream into memory (at most 1 GiB), so the
 renderer's threads never call the stream Explorer handed to the calling
-thread. ADF parses no PDF here: Windows' own `Windows.Data.Pdf` renders the
+thread. Windows' own `Windows.Data.Pdf` renders the
 first page, rotation included, to fit the requested size (at most 2560
 pixels), and WIC decodes the result into an opaque 32-bit DIB. The vermilion XDF
 mark sits in the bottom-right corner, about 15% of the thumbnail's longer
 side and at least 12 pixels, so the desktop's 48-pixel thumbnails show it too;
 thumbnails under 40 pixels stay plain. Explorer draws the default PDF app's
 icon over the bottom-right corner of thumbnails; the installer sets
-`TypeOverlay` to an empty string on ADF's own `ADF.Document` ProgID, so when
-ADF opens PDFs the mark alone takes that corner. When another program opens
+`TypeOverlay` to an empty string on XDF's own `ADF.Document` ProgID, so when
+XDF opens PDFs the mark alone takes that corner. When another program opens
 PDFs (`AssocQueryString` for `.pdf`), the mark goes to the bottom-left, clear
 of that program's icon. Other programs' ProgIDs are not changed. WIC scales it from the icon's 256-pixel
 frame in premultiplied alpha, because Windows would stretch the nearest small

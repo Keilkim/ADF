@@ -1,6 +1,6 @@
 # XDF
 
-ADF의 새 이름입니다. Windows 0.3.47과 홈페이지에는 제공된 XDF 전체 로고와 별도의 앱·트레이·탐색기·파비콘 심볼을 적용합니다. 시그니처 컬러는 주홍색 `#F04B2D`입니다. macOS는 기존 서명·공증된 0.3.45를 제공합니다. 기존 사용자 설정·도장 보관함·PDF 편집 기록과 업데이트 채널은 이어집니다.
+XDF는 PDF 열람·편집 프로그램입니다. Windows 0.3.47과 홈페이지에는 제공된 XDF 전체 로고와 별도의 앱·트레이·탐색기·파비콘 심볼을 적용합니다. 시그니처 컬러는 주홍색 `#F04B2D`입니다. macOS는 기존 서명·공증된 0.3.45를 제공합니다. 이전 제품명 `ADF`는 기존 사용자 설정·도장 보관함·PDF 편집 기록을 읽는 식별자와 자동 업데이트가 찾는 설치 파일명에 남아 있습니다.
 
 [공식 사이트·다운로드](https://adf-desktop.vercel.app) · [소스코드](https://github.com/Keilkim/ADF) · [최신 릴리즈](https://github.com/Keilkim/ADF/releases/tag/v0.3.47) · [기여 안내](CONTRIBUTING.md) · [코드 서명 현황](CODE_SIGNING.md)
 
