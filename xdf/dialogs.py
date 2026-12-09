@@ -620,8 +620,8 @@ class PrintOptionsDialog(QDialog):
         self.native = False
         self.settings = getattr(parent, 'settings', None)
         self.setObjectName('printOptions')
-        self.setStyleSheet('QDialog#printOptions QSpinBox:disabled, QDialog#printOptions QLineEdit:disabled '
-                          '{ color: #929ba8; background: #f1f3f6; }')
+        self.setStyleSheet('QDialog#printOptions QSpinBox:disabled, QDialog#printOptions QLineEdit:disabled, '
+                          'QDialog#printOptions QComboBox:disabled { color: #929ba8; background: #f1f3f6; }')
         self.setWindowTitle('인쇄 — XDF')
         self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
@@ -658,12 +658,23 @@ class PrintOptionsDialog(QDialog):
         self.ranges.setPlaceholderText('예: 1, 3, 5-8, 12-끝')
         self.ranges.setAccessibleName('인쇄할 페이지 범위')
         form.addRow('페이지 번호', self.ranges)
+        from .printing import SHEET_GRIDS
+        self.per_sheet = QComboBox()
+        for count in SHEET_GRIDS:
+            self.per_sheet.addItem(f'{count}쪽', count)
+        self.per_sheet.setAccessibleName('용지 한 장에 인쇄할 쪽수')
+        self.per_sheet.setToolTip('여러 쪽을 줄여서 용지 한 장에 모아 인쇄합니다')
+        remembered = self._setting('per_sheet', 1)
+        self.per_sheet.setCurrentIndex(max(0, self.per_sheet.findData(
+            int(remembered) if str(remembered).isdigit() else 1)))
+        form.addRow('한 장에', self.per_sheet)
         self.scale = QComboBox()
         for title, mode in (('용지에 맞춤', 'fit'), ('큰 페이지만 축소', 'shrink'),
                             ('실제 크기 (100%)', 'actual'), ('배율 지정', 'custom')):
             self.scale.addItem(title, mode)
         self.scale.setAccessibleName('인쇄 크기')
         form.addRow('인쇄 크기', self.scale)
+        self.scale_label = form.labelForField(self.scale)
         self.percent = _spin(1, 1000, 100, '%')
         self.percent.setAccessibleName('인쇄 배율')
         form.addRow('배율', self.percent)
@@ -679,7 +690,7 @@ class PrintOptionsDialog(QDialog):
         layout.addWidget(self.buttons)
         self._load_printers()
         self.printer.currentIndexChanged.connect(self._printer_changed)
-        for signal in (self.target.currentIndexChanged, self.ranges.textChanged,
+        for signal in (self.target.currentIndexChanged, self.ranges.textChanged, self.per_sheet.currentIndexChanged,
                        self.scale.currentIndexChanged, self.percent.valueChanged):
             signal.connect(self._update)
         self._update()
@@ -761,6 +772,16 @@ class PrintOptionsDialog(QDialog):
             self.settings.setValue('print/paper', self.paper_sizes[self.paper.currentData()].key())
         self.settings.setValue('print/duplex', self.duplex.currentText())
         self.settings.setValue('print/color', self.color.currentText())
+        self.settings.setValue('print/per_sheet', self.per_sheet.currentData())
+
+    def paper_points(self):
+        """The chosen paper in points, or A4 when the system dialog picks it."""
+        from PySide6.QtGui import QPageSize
+        if self.paper.isEnabled() and self.paper.currentData() is not None:
+            size = self.paper_sizes[self.paper.currentData()].size(QPageSize.Unit.Point)
+        else:
+            size = QPageSize(QPageSize.PageSizeId.A4).size(QPageSize.Unit.Point)
+        return size.width(), size.height()
 
     def _accept_native(self):
         self.native = True
@@ -768,14 +789,23 @@ class PrintOptionsDialog(QDialog):
 
     def _update(self, *_):
         from .printing import print_pages
+        per_sheet = self.per_sheet.currentData()
         self.ranges.setEnabled(self.target.currentData() == 'range')
-        self.percent.setEnabled(self.scale.currentData() == 'custom')
+        # Several pages to a sheet are always fitted into their cells.
+        self.scale.setEnabled(per_sheet == 1)
+        self.scale_label.setEnabled(self.scale.isEnabled())
+        self.percent.setEnabled(self.scale.isEnabled() and self.scale.currentData() == 'custom')
         self.percent_label.setEnabled(self.percent.isEnabled())
         try:
             self.pages = print_pages(self.target.currentData(), self.page_count, self.current,
                                      self.selected, self.ranges.text())
-            text = f'{len(self.pages):,}페이지를 인쇄합니다. 가로세로 비율은 유지됩니다.'
-            if self.scale.currentData() in ('actual', 'custom'):
+            if per_sheet == 1:
+                text = f'{len(self.pages):,}페이지를 인쇄합니다. 가로세로 비율은 유지됩니다.'
+            else:
+                count = -(-len(self.pages) // per_sheet)
+                text = (f'{len(self.pages):,}페이지를 용지 {count:,}장에 {per_sheet}쪽씩 모아 인쇄합니다. '
+                        '각 쪽은 칸에 맞춰 줄이고 가로세로 비율은 유지됩니다.')
+            if per_sheet == 1 and self.scale.currentData() in ('actual', 'custom'):
                 text += ' 인쇄 영역보다 큰 부분은 잘릴 수 있습니다.'
             self.summary.setText(text)
         except ValueError as error:

@@ -816,7 +816,29 @@ def other_windows(executable):
     return found
 
 
+# Another XDF closing windows for an update leaves this mark first, so the
+# windows it closes skip the "this tab or every tab" question (an answer of
+# one tab would keep the window open and stall the update).
+UPDATE_CLOSING_AGE = 150
+
+
+def update_closing_mark():
+    import tempfile
+    return Path(tempfile.gettempdir())/'xdf-update-closing'
+
+
+def closing_for_update():
+    try:
+        return time.time() - update_closing_mark().stat().st_mtime < UPDATE_CLOSING_AGE
+    except OSError:
+        return False
+
+
 def close_windows(windows):
+    try:
+        update_closing_mark().write_text(str(os.getpid()), encoding='utf-8')
+    except OSError:
+        pass  # Windows that ask still close on 모든 탭 닫기.
     _, _, user, _, _ = _windows_api()
     for handles in windows.values():
         for hwnd in handles:

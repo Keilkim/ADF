@@ -38,3 +38,50 @@ def print_rect(page_size, printable, resolution, mode='fit', percent=100):
         raise ValueError('인쇄 배율을 확인해 주세요.')
     width, height = width * factor, height * factor
     return QRectF(printable.center().x() - width / 2, printable.center().y() - height / 2, width, height)
+
+
+# Pages per sheet offered in the print dialog, with the grids each may use.
+# A grid is (columns, rows); the one that prints the pages largest wins.
+SHEET_GRIDS = {
+    1: ((1, 1),),
+    2: ((2, 1), (1, 2)),
+    3: ((3, 1), (1, 3)),
+    4: ((2, 2),),
+    6: ((3, 2), (2, 3)),
+    9: ((3, 3),),
+}
+
+
+def sheet_grid(count, sheet_width, sheet_height, page_width, page_height):
+    """Pick the (columns, rows) grid that prints `count` pages largest on a sheet."""
+    if count not in SHEET_GRIDS:
+        raise ValueError('한 장에 인쇄할 쪽수를 확인해 주세요.')
+
+    def scale(grid):
+        columns, rows = grid
+        return min(sheet_width / columns / page_width, sheet_height / rows / page_height)
+
+    # max() keeps the first grid on ties, so wide layouts win for square pages.
+    return max(SHEET_GRIDS[count], key=scale), max(scale(grid) for grid in SHEET_GRIDS[count])
+
+
+def sheet_landscape(count, paper_width, paper_height, page_width, page_height):
+    """Choose the automatic sheet orientation that prints the pages largest."""
+    # Qt's landscape swaps the paper exactly as its size is given, so a paper
+    # that is already wide (Ledger) turns tall in landscape.
+    _, portrait = sheet_grid(count, paper_width, paper_height, page_width, page_height)
+    _, landscape = sheet_grid(count, paper_height, paper_width, page_width, page_height)
+    return landscape > portrait
+
+
+def sheet_cells(printable, columns, rows, gap=0):
+    """Split the printable area into reading-order cells separated by `gap`."""
+    width = (printable.width() - gap * (columns - 1)) / columns
+    height = (printable.height() - gap * (rows - 1)) / rows
+    return [QRectF(printable.x() + column * (width + gap), printable.y() + row * (height + gap), width, height)
+            for row in range(rows) for column in range(columns)]
+
+
+def sheets(pages, count):
+    """Group pages in print order, `count` to a sheet."""
+    return [pages[start:start + count] for start in range(0, len(pages), count)]

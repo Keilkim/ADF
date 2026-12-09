@@ -1032,7 +1032,7 @@ class MainWindow(QMainWindow):
     def close_window(self):
         host = self.manager.host_of(self)
         if host is not None:
-            host.close()
+            host.request_close()
 
     def set_tab_active(self, active):
         """A tab moved to the back hides its floating stamp library, and gets it back on return."""
@@ -2827,7 +2827,7 @@ class MainWindow(QMainWindow):
     def print_document(self):
         from PySide6.QtCore import QRectF, QSizeF
         from .dialogs import PrintOptionsDialog
-        from .printing import print_rect
+        from .printing import print_rect, sheet_cells, sheet_grid, sheet_landscape, sheets
 
         if not self.document.page_count:
             return
@@ -2840,12 +2840,14 @@ class MainWindow(QMainWindow):
         if options.exec() != QDialog.DialogCode.Accepted:
             return
         pages = options.pages
+        per_sheet = options.per_sheet.currentData()
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setDocName(self.document_name())
         printer.setFullPage(False)
-        # Automatic orientation follows the first printed page.
+        # Automatic orientation follows the first printed page, or with several
+        # pages to a sheet, whichever orientation prints them largest.
         first = self.document.doc[pages[0]].rect
-        options.landscape = first.width > first.height
+        options.landscape = sheet_landscape(per_sheet, *options.paper_points(), first.width, first.height)
         options.configure(printer)
         if options.native:
             dialog = QPrintDialog(printer,self)
@@ -2858,32 +2860,43 @@ class MainWindow(QMainWindow):
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
         printer.setFullPage(False)
+        # With fullPage=False, the painter origin is already at the
+        # printable area's top-left, not the physical paper corner.
+        target = QRectF(0, 0, printer.width(), printer.height())
+        if per_sheet == 1:
+            cells, scale = [target], (options.scale.currentData(), options.percent.value())
+        else:
+            # The grid is chosen on the final sheet, so orientation or paper
+            # changed in the system dialog still lay out correctly.
+            (columns, rows), _ = sheet_grid(per_sheet, target.width(), target.height(), first.width, first.height)
+            cells, scale = sheet_cells(target, columns, rows, printer.resolution()*6/72), ('fit', 100)
+        groups = sheets(pages, per_sheet)
+        # Reversed output reverses whole sheets; pages within one keep reading order.
         if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
-            pages = list(reversed(pages))
+            groups.reverse()
         progress = QProgressDialog('인쇄 데이터를 준비하고 있습니다','취소',0,len(pages),self)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         painter = QPainter()
+        done = 0
         try:
             if not painter.begin(printer):
                 raise RuntimeError('프린터를 시작할 수 없습니다.')
-            for position, i in enumerate(pages):
-                progress.setValue(position)
-                QApplication.processEvents()
-                if progress.wasCanceled():
-                    printer.abort()
-                    break
-                page = self.document.doc[i]
+            for position, group in enumerate(groups):
                 if position and not printer.newPage():
                     raise RuntimeError('다음 페이지를 인쇄할 수 없습니다.')
-                pm = page_pixmap(page, 200/72)
-                # With fullPage=False, the painter origin is already at the
-                # printable area's top-left, not the physical paper corner.
-                target = QRectF(0, 0, printer.width(), printer.height())
-                rect = print_rect(QSizeF(page.rect.width, page.rect.height), target, printer.resolution(),
-                                  options.scale.currentData(), options.percent.value())
-                painter.setClipRect(target)
-                painter.drawPixmap(rect,pm,QRectF(pm.rect()))
+                for cell, i in zip(cells, group):
+                    progress.setValue(done)
+                    QApplication.processEvents()
+                    if progress.wasCanceled():
+                        printer.abort()
+                        return
+                    page = self.document.doc[i]
+                    pm = page_pixmap(page, 200/72)
+                    rect = print_rect(QSizeF(page.rect.width, page.rect.height), cell, printer.resolution(), *scale)
+                    painter.setClipRect(cell)
+                    painter.drawPixmap(rect,pm,QRectF(pm.rect()))
+                    done += 1
         except Exception as e:
             self.error(e)
         finally:

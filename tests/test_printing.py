@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
 from xdf.app import MainWindow
 from xdf.dialogs import PrintOptionsDialog, SplitDialog
-from xdf.printing import print_pages, print_rect
+from xdf.printing import print_pages, print_rect, sheet_cells, sheet_grid, sheet_landscape, sheets
 from xdf.theme import STYLE
 
 
@@ -46,6 +46,37 @@ class PrintGeometryTests(unittest.TestCase):
                     self.assertAlmostEqual(rect.width()/rect.height(), 250/350)
         large = QSizeF(1000, 1400)
         self.assertEqual(print_rect(large, area, 72, 'shrink'), area)
+
+
+    def test_pages_per_sheet_choose_the_largest_grid_and_orientation(self):
+        a4 = (595, 842)
+        # Portrait pages: 2 and 3 go side by side on landscape, 4 stays portrait.
+        self.assertTrue(sheet_landscape(2, *a4, *a4))
+        self.assertTrue(sheet_landscape(3, *a4, *a4))
+        self.assertFalse(sheet_landscape(4, *a4, *a4))
+        # Landscape pages stack on a portrait sheet; one page follows itself.
+        self.assertFalse(sheet_landscape(2, *a4, 842, 595))
+        self.assertTrue(sheet_landscape(1, *a4, 842, 595))
+        self.assertFalse(sheet_landscape(1, *a4, *a4))
+        # Ledger is defined wide; Qt's landscape would turn it tall.
+        ledger = (1224, 792)
+        self.assertFalse(sheet_landscape(2, *ledger, *a4))
+        self.assertFalse(sheet_landscape(3, *ledger, *a4))
+        self.assertTrue(sheet_landscape(4, *ledger, *a4))
+        self.assertTrue(sheet_landscape(1, *ledger, *a4))
+        self.assertEqual(sheet_grid(2, 842, 595, *a4)[0], (2, 1))
+        self.assertEqual(sheet_grid(2, 595, 842, 842, 595)[0], (1, 2))
+        self.assertEqual(sheet_grid(3, 842, 595, *a4)[0], (3, 1))
+        self.assertEqual(sheet_grid(4, 595, 842, *a4)[0], (2, 2))
+        with self.assertRaises(ValueError):
+            sheet_grid(5, 595, 842, *a4)
+
+    def test_sheet_cells_read_left_to_right_and_group_pages(self):
+        cells = sheet_cells(QRectF(10, 20, 210, 100), 2, 2, 10)
+        self.assertEqual([(c.x(), c.y(), c.width(), c.height()) for c in cells],
+                         [(10, 20, 100, 45), (120, 20, 100, 45), (10, 75, 100, 45), (120, 75, 100, 45)])
+        self.assertEqual(sheets([4, 1, 2, 7, 9], 2), [[4, 1], [2, 7], [9]])
+        self.assertEqual(sheets([3], 4), [[3]])
 
 
 class PrintAndExtractTests(unittest.TestCase):
@@ -89,14 +120,15 @@ class PrintAndExtractTests(unittest.TestCase):
         self.temp.cleanup()
         self.assertEqual(self.errors, [])
 
-    def print_pdf(self, target, ranges='', scale='fit', percent=100, reverse=False):
-        output = self.root/f'{target}-{scale}-{percent}-{reverse}.pdf'
+    def print_pdf(self, target, ranges='', scale='fit', percent=100, reverse=False, per_sheet=1):
+        output = self.root/f'{target}-{scale}-{percent}-{reverse}-{per_sheet}.pdf'
 
         def choose(dialog):
             dialog.target.setCurrentIndex(dialog.target.findData(target))
             dialog.ranges.setText(ranges)
             dialog.scale.setCurrentIndex(dialog.scale.findData(scale))
             dialog.percent.setValue(percent)
+            dialog.per_sheet.setCurrentIndex(dialog.per_sheet.findData(per_sheet))
             dialog.native = True
             dialog.accept()
             return dialog.result()
@@ -136,6 +168,46 @@ class PrintAndExtractTests(unittest.TestCase):
         for index in (1, 4):
             self.window.thumbnails.item(index).setSelected(True)
         self.assert_artwork(self.print_pdf('selected', reverse=True), [4, 1])
+
+    def assert_sheets(self, output, expected_sheets, landscape):
+        with pymupdf.open(output) as doc:
+            self.assertEqual(doc.page_count, len(expected_sheets))
+            for page, expected in zip(doc, expected_sheets):
+                self.assertEqual(page.rect.width > page.rect.height, landscape)
+                images = sorted((pymupdf.Rect(info['bbox']) for info in page.get_image_info()),
+                                key=lambda r: (round(r.y0), r.x0))
+                self.assertEqual(len(images), len(expected))
+                pm = page.get_pixmap(colorspace=pymupdf.csRGB)
+                for rect, index in zip(images, expected):
+                    # Each page keeps its 3:4 ratio and sits apart from the others.
+                    self.assertAlmostEqual(rect.width/rect.height, 360/480, delta=.01)
+                    color = pm.pixel(int((rect.x0+rect.x1)/2), int((rect.y0+rect.y1)/2))
+                    for observed, want in zip(color, self.colors[index]):
+                        self.assertAlmostEqual(observed, want*255, delta=8)
+                for a, b in zip(images, images[1:]):
+                    self.assertFalse(a.intersects(b))
+
+    def test_pages_per_sheet_print_in_reading_order(self):
+        self.assert_sheets(self.print_pdf('all', per_sheet=2), [[0, 1], [2, 3], [4, 5]], True)
+        self.assert_sheets(self.print_pdf('all', per_sheet=3), [[0, 1, 2], [3, 4, 5]], True)
+        self.assert_sheets(self.print_pdf('all', per_sheet=4), [[0, 1, 2, 3], [4, 5]], False)
+        self.assert_sheets(self.print_pdf('range', '2,4,6,1,3', per_sheet=4), [[1, 3, 5, 0], [2]], False)
+        # Reversed output reverses sheets, not the pages printed on each one.
+        self.assert_sheets(self.print_pdf('all', per_sheet=4, reverse=True), [[4, 5], [0, 1, 2, 3]], False)
+
+    def test_pages_per_sheet_disables_scaling_and_explains_sheet_count(self):
+        dialog = PrintOptionsDialog(6, 2, [2], self.window)
+        dialog.scale.setCurrentIndex(dialog.scale.findData('custom'))
+        self.assertTrue(dialog.percent.isEnabled())
+        dialog.per_sheet.setCurrentIndex(dialog.per_sheet.findData(4))
+        self.assertFalse(dialog.scale.isEnabled())
+        self.assertFalse(dialog.percent.isEnabled())
+        self.assertIn('용지 2장', dialog.summary.text())
+        dialog.per_sheet.setCurrentIndex(dialog.per_sheet.findData(1))
+        self.assertTrue(dialog.scale.isEnabled())
+        self.assertTrue(dialog.percent.isEnabled())
+        self.assertEqual([dialog.per_sheet.itemData(i) for i in range(dialog.per_sheet.count())], [1, 2, 3, 4, 6, 9])
+        dialog.deleteLater()
 
     def test_actual_and_custom_size_are_preserved_in_pdf_output(self):
         for mode, percent, factor in (('actual', 100, 1), ('shrink', 100, 1), ('custom', 50, .5)):

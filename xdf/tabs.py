@@ -724,7 +724,55 @@ class DocumentHost(QMainWindow):
             self.set_current(keep)
         return True
 
+    def document_tabs(self):
+        """Tabs holding a document or loading one; a blank home tab is not one."""
+        if self.manager is None:
+            return self.tabs()
+        return [tab for tab in self.tabs() if not self.manager.is_blank(tab)]
+
+    def ask_close_scope(self):
+        """With several documents, ask whether closing the window means 'tab', 'all' or 'cancel'."""
+        documents = self.document_tabs()
+        if len(documents) < 2:
+            return 'all'
+        current = self.current_tab()
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle('창 닫기')
+        box.setText(f'이 창에 문서 {len(documents)}개가 열려 있습니다.')
+        name = current.document_name() if current is not None else ''
+        box.setInformativeText(f'지금 보는 「{name}」 탭만 닫을까요, 창과 모든 탭을 닫을까요?')
+        only = box.addButton('이 탭만 닫기', QMessageBox.ButtonRole.AcceptRole)
+        every = box.addButton(f'모든 탭 닫기 ({len(documents)}개)', QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton('취소', QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(only)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return {only: 'tab', every: 'all'}.get(box.clickedButton(), 'cancel')
+
+    def close_scope_chosen(self):
+        """Ask how far a person's window close goes; True when the whole window should close."""
+        scope = self.ask_close_scope()
+        if scope == 'tab':
+            tab = self.current_tab()
+            if self.manager is not None and tab is not None:
+                # The window stays and shows the next tab.
+                self.manager.close_tab(tab)
+        return scope == 'all'
+
+    def request_close(self):
+        """The 창 닫기 command: one tab or every tab. False when the window stays open."""
+        # close() is not spontaneous, so closeEvent does not ask again.
+        return self.close_scope_chosen() and self.close()
+
     def closeEvent(self, event):
+        # A close from the window frame (X, Alt+F4) asks first; XDF's own
+        # closes (updates, a window left empty) never stop to ask. Another
+        # XDF closing this window for an update reaches here as a frame close.
+        from .updates import closing_for_update
+        if event.spontaneous() and not closing_for_update() and not self.close_scope_chosen():
+            event.ignore()
+            return
         if not self.close_tabs():
             event.ignore()
             return

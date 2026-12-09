@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pymupdf
@@ -380,6 +380,69 @@ class TabTests(unittest.TestCase):
         self.assertIs(self.host.current_tab(), second)
         self.assertTrue(self.host.isVisible())
         self.assertIn(self.host, self.manager.hosts)
+
+    def test_closing_a_window_with_several_documents_asks_tab_or_all(self):
+        first, second, third = self.open('alpha', 'bravo', 'charlie', origin=self.home)
+        self.host.set_current(second)
+        prompts = []
+        # The window frame's close (X, Alt+F4) asks; 취소 keeps everything.
+        frame = Mock()
+        frame.spontaneous.return_value = True
+        with patch.object(QMessageBox, 'exec', click('취소', prompts)):
+            self.host.closeEvent(frame)
+        frame.ignore.assert_called()
+        frame.accept.assert_not_called()
+        self.assertEqual(prompts, [('이 창에 문서 3개가 열려 있습니다.',
+                                    sorted(['이 탭만 닫기', '모든 탭 닫기 (3개)', '취소']))])
+        self.assertEqual(self.host.tabs(), [first, second, third])
+        # 이 탭만 닫기 keeps the window on the next tab.
+        with patch.object(QMessageBox, 'exec', click('이 탭만 닫기', prompts)):
+            second.actions['close_window'].trigger()
+        self.app.processEvents()
+        self.assertEqual(self.host.tabs(), [first, third])
+        self.assertTrue(self.host.isVisible())
+        self.assertIn(self.host, self.manager.hosts)
+        self.assertIn(self.host.current_tab(), (first, third))
+        # 모든 탭 닫기 closes the window with its tabs.
+        with patch.object(QMessageBox, 'exec', click('모든 탭 닫기 (2개)', prompts)):
+            self.assertTrue(self.host.request_close())
+        self.assertNotIn(self.host, self.manager.hosts)
+        self.assertFalse(self.host.isVisible())
+        self.assertEqual(len(prompts), 3)
+
+    def test_closing_a_window_with_one_document_or_from_xdf_never_asks(self):
+        first, second = self.open('alpha', 'bravo', origin=self.home)
+        other = self.manager.detach_to_new_window(second)
+        self.app.processEvents()
+        frame = Mock()
+        frame.spontaneous.return_value = True
+        with patch.object(QMessageBox, 'exec', side_effect=AssertionError('no prompt')):
+            other.closeEvent(frame)
+            frame.accept.assert_called()
+            # XDF's own closes (updates, emptied windows) are not spontaneous.
+            self.open('charlie', target=self.host)
+            self.assertTrue(self.host.close())
+        self.assertNotIn(self.host, self.manager.hosts)
+
+    def test_another_xdf_closing_for_an_update_never_asks(self):
+        from xdf import updates
+        self.open('alpha', 'bravo', origin=self.home)
+        mark = self.root/'update-closing'
+        frame = Mock()
+        frame.spontaneous.return_value = True
+        with patch('xdf.updates.update_closing_mark', return_value=mark),                 patch('xdf.updates._windows_api', return_value=(None, None, Mock(), None, None)):
+            self.assertFalse(updates.closing_for_update())
+            # close_windows marks before it posts WM_CLOSE to the other XDF.
+            updates.close_windows({1: [1]})
+            self.assertTrue(updates.closing_for_update())
+            with patch.object(QMessageBox, 'exec', side_effect=AssertionError('no prompt')):
+                self.host.closeEvent(frame)
+        frame.accept.assert_called()
+        self.assertNotIn(self.host, self.manager.hosts)
+        old = time.time() - updates.UPDATE_CLOSING_AGE - 5
+        os.utime(mark, (old, old))
+        with patch('xdf.updates.update_closing_mark', return_value=mark):
+            self.assertFalse(updates.closing_for_update())
 
     def test_two_dirty_tabs_share_one_prompt(self):
         tabs = self.open('alpha', 'bravo', 'charlie', origin=self.home)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,10 +12,11 @@ import pymupdf
 from PySide6.QtCore import QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QBrush, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGraphicsScene,
-    QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
+    QGraphicsView, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from . import pinch
+from .theme import icon
 from .document import PasswordRequired, _open_pdf, _require_permission
 
 
@@ -114,6 +116,90 @@ class CompareView(QGraphicsView):
                 self.overlays.append(overlay)
 
 
+RECENT_CHOICES = 10
+
+
+def same_path(a, b):
+    return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def compare_candidates(parent):
+    """Open documents (every window) first, then up to ten recent files: [(path, open)]."""
+    candidates = []
+
+    def add(path, is_open):
+        if path and Path(path).suffix.lower() == '.pdf' and not any(same_path(path, p) for p, _ in candidates):
+            candidates.append((os.path.normpath(str(path)), is_open))
+
+    manager = getattr(parent, 'manager', None)
+    tabs = manager.all_tabs() if manager is not None else [parent] if parent is not None else []
+    for tab in tabs:
+        document = getattr(tab, 'document', None)
+        if document is not None and document.page_count:
+            add(document.path, True)
+    settings = getattr(parent, 'settings', None)
+    if settings is not None:
+        from .recent_widgets import recent_paths
+        added = 0
+        for path in recent_paths(settings):
+            if added >= RECENT_CHOICES:
+                break
+            # The file check runs last and only until ten are found: an
+            # offline network drive can take seconds to answer.
+            if (Path(path).suffix.lower() == '.pdf' and not any(same_path(path, p) for p, _ in candidates)
+                    and os.path.isfile(path)):
+                add(path, False)
+                added += 1
+    return candidates
+
+
+class PathChooser(QComboBox):
+    """A drop-down of PDFs to compare; text() is the chosen path, '' when none."""
+    textChanged = Signal(str)
+
+    def __init__(self, label):
+        super().__init__()
+        self.setPlaceholderText('비교할 PDF 파일을 선택하세요')
+        self.setAccessibleName(label+' 파일')
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(30)
+        self.choices = []
+        self.currentIndexChanged.connect(lambda *_: self.textChanged.emit(self.text()))
+
+    def text(self):
+        return self.currentData() or ''
+
+    def setText(self, path):
+        path = os.path.normpath(path) if path else ''
+        self.fill(self.choices, path, exclude='')
+        self.textChanged.emit(self.text())
+
+    def fill(self, candidates, selected, exclude):
+        """List `candidates` except `exclude`, keeping `selected` chosen (and listed)."""
+        self.choices = candidates
+        shown = [(p, is_open) for p, is_open in candidates if not same_path(p, exclude) or same_path(p, selected)]
+        if selected and not any(same_path(p, selected) for p, _ in shown):
+            shown.insert(0, (selected, any(same_path(selected, p) and o for p, o in candidates)))
+        names = [Path(p).name.casefold() for p, _ in shown]
+        self.blockSignals(True)
+        try:
+            self.clear()
+            index = -1
+            for row, (path, is_open) in enumerate(shown):
+                name = Path(path).name
+                # Same-named files in different folders show their folder too.
+                if names.count(name.casefold()) > 1:
+                    name += f'  —  {Path(path).parent.name or path}'
+                self.addItem(name + ('  · 열린 탭' if is_open else ''), path)
+                self.setItemData(row, path, Qt.ItemDataRole.ToolTipRole)
+                if same_path(path, selected):
+                    index = row
+            self.setCurrentIndex(index)
+            self.setToolTip(self.text())
+        finally:
+            self.blockSignals(False)
+
+
 class CompareDialog(QDialog):
     def __init__(self, parent=None, initial_path=''):
         super().__init__(parent)
@@ -132,19 +218,28 @@ class CompareDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 16)
         self.paths, self.browse = [], []
+        self.candidates = compare_candidates(parent)
+        rows = QGridLayout()
+        rows.setHorizontalSpacing(8)
+        self.swap = QToolButton()
+        self.swap.setIcon(icon('swap'))
+        self.swap.setToolTip('이전 버전과 수정 버전 바꾸기')
+        self.swap.setAccessibleName('이전 버전과 수정 버전 바꾸기')
+        self.swap.clicked.connect(self.swap_sides)
+        rows.addWidget(self.swap, 0, 0, 2, 1, Qt.AlignmentFlag.AlignVCenter)
         for index, label in enumerate(('이전 버전', '수정 버전')):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label))
-            entry = QLineEdit(initial_path if index == 0 else '')
-            entry.setPlaceholderText('비교할 PDF 파일을 선택하세요')
-            entry.setAccessibleName(label+' 파일')
-            row.addWidget(entry, 1)
-            button = QPushButton('파일 선택')
+            rows.addWidget(QLabel(label), index, 1)
+            entry = PathChooser(label)
+            rows.addWidget(entry, index, 2)
+            button = QPushButton('파일 찾기')
+            button.setToolTip('목록에 없는 PDF를 폴더에서 찾습니다')
             button.clicked.connect(lambda _, side=index: self.choose_file(side))
-            row.addWidget(button)
-            outer.addLayout(row)
+            rows.addWidget(button, index, 3)
             self.paths.append(entry)
             self.browse.append(button)
+        rows.setColumnStretch(2, 1)
+        outer.addLayout(rows)
+        self.fill_choices(initial_path, '')
         options = QHBoxLayout()
         hint = QLabel('선택한 파일의 저장본을 비교합니다')
         hint.setObjectName('muted')
@@ -228,12 +323,33 @@ class CompareDialog(QDialog):
             button.setAutoDefault(False)
         self.start.setDefault(True)
         for entry in self.paths:
-            entry.textChanged.connect(self.inputs_changed)
+            entry.textChanged.connect(self.choice_changed)
         self.set_busy(False)
 
+    def fill_choices(self, left, right):
+        """Show both lists; neither offers the file already chosen on the other side."""
+        self.paths[0].fill(self.candidates, left, right)
+        self.paths[1].fill(self.candidates, right, left)
+
+    def choice_changed(self, *_):
+        self.fill_choices(self.paths[0].text(), self.paths[1].text())
+        self.inputs_changed()
+
+    def swap_sides(self):
+        self.fill_choices(self.paths[1].text(), self.paths[0].text())
+        self.inputs_changed()
+
     def choose_file(self, side):
-        path, _ = QFileDialog.getOpenFileName(self, '이전 버전 선택' if side == 0 else '수정 버전 선택', self.paths[side].text(), 'PDF 문서 (*.pdf)')
+        start = self.paths[side].text() or self.paths[1-side].text()
+        path, _ = QFileDialog.getOpenFileName(self, '이전 버전 찾기' if side == 0 else '수정 버전 찾기', start, 'PDF 문서 (*.pdf)')
         if path:
+            path = os.path.normpath(path)
+            if same_path(path, self.paths[1-side].text()):
+                # The file already on the other side: the person means to swap.
+                self.swap_sides()
+                return
+            if not any(same_path(path, p) for p, _ in self.candidates):
+                self.candidates.append((path, False))
             self.paths[side].setText(path)
 
     def clear_results(self):
@@ -255,7 +371,7 @@ class CompareDialog(QDialog):
             self.set_busy(False)
 
     def set_busy(self, busy):
-        for control in self.paths + self.browse:
+        for control in self.paths + self.browse + [self.swap]:
             control.setEnabled(not busy)
         self.start.setEnabled(not busy and all(p.text().strip() for p in self.paths))
         self.cancel.setVisible(busy)
