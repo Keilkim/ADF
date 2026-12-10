@@ -24,6 +24,11 @@ LABELS = {'replace': '텍스트 수정', 'insert': '텍스트 추가', 'delete':
           'visual': '화면 변경', 'size': '용지 크기 변경', 'page_insert': '페이지 추가', 'page_delete': '페이지 삭제'}
 
 
+CANDIDATE_FILL = QColor(240, 128, 150, 46)   # light pink, no outline
+SELECTED_FILL = QColor(220, 38, 70, 64)
+SELECTED_OUTLINE = QColor('#d0243f')
+
+
 class CompareView(QGraphicsView):
     zoomRequested = Signal(int)
     resized = Signal()
@@ -102,17 +107,18 @@ class CompareView(QGraphicsView):
         if not highlights:
             return
         for index, change in enumerate(changes):
-            color = QColor('#c54955' if side == 'left' else '#25835c')
-            if change['kind'] in ('visual', 'size', 'replace'):
-                color = QColor('#b87810')
-            pen = QPen(color, 2 if index == selected else 1)
-            pen.setCosmetic(True)
-            fill = QColor(color)
-            fill.setAlpha(48 if index == selected else 22)
+            chosen = index == selected
+            # Other changes only tint the page; the chosen one is outlined in red on top.
+            if chosen:
+                pen = QPen(SELECTED_OUTLINE, 2)
+                pen.setCosmetic(True)
+            else:
+                pen = QPen(Qt.PenStyle.NoPen)
+            fill = SELECTED_FILL if chosen else CANDIDATE_FILL
             for rect in change[side+'_rects']:
                 x0, y0, x1, y1 = rect
                 overlay = self.scene().addRect(QRectF(x0, y0, x1-x0, y1-y0), pen, QBrush(fill))
-                overlay.setZValue(1)
+                overlay.setZValue(2 if chosen else 1)
                 self.overlays.append(overlay)
 
 
@@ -309,7 +315,7 @@ class CompareDialog(QDialog):
         split.setChildrenCollapsible(False)
         outer.addWidget(split, 1)
         footer = QHBoxLayout()
-        legend = QLabel('빨강 삭제 · 초록 추가 · 노랑 수정   |   Ctrl+휠 확대 · Alt+↑/↓ 변경 이동')
+        legend = QLabel('연분홍 변경 영역 · 붉은 테두리 선택한 변경   |   Ctrl+휠 확대 · Alt+↑/↓ 변경 이동')
         legend.setObjectName('muted')
         footer.addWidget(legend, 1)
         close = QPushButton('닫기')
