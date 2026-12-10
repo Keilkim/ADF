@@ -30,7 +30,7 @@
       <h1>코드 서명과 배포.</h1>
       <p class="lead">
         macOS용 XDF 0.3.45는 Developer ID로 서명하고 Apple 공증을 받았습니다.
-        Windows용 0.3.51은 현재 미서명 상태로 제공합니다.
+        Windows용 0.3.52은 현재 미서명 상태로 제공합니다.
       </p>
       <p class="notice">
         2026년 9월 10일 SignPath Foundation에 무료 오픈소스 서명 지원을
@@ -54,12 +54,12 @@
         실제 입력 장치와 인쇄 조작, macOS 15 실기기 및 다른 Mac 설치는 추가 확인이 필요합니다.
       </p>
       <p>
-        Windows용 0.3.51은 소스·OCR 검사와 탐색기 확장 구성 요소 검사를 통과했습니다. Windows
-        Server 2022에서 설치·설치된 파일 대조·앱 실행·뜻 검색·문서 처리·제거도 확인했습니다.
-        Windows 11 Home에서도 최종 설치 파일을 받아 파일 1,156개를 대조하고 앱 실행과 제거를 확인했습니다.
-        Windows 11과 Windows Server 2022 모두 탐색기 우클릭 메뉴에 XDF 명령이 정확히 한 번
-        나타나는 검사는 실패했습니다. 실제 입력 장치와 인쇄 조작은 추가 확인이 필요합니다.
-        <a href="https://github.com/Keilkim/ADF/releases/tag/v0.3.51"
+        Windows용 0.3.52는 GitHub Actions를 쓰지 않고 유지관리자 PC(Windows 11 Home)에서
+        빌드했습니다. 같은 PC에서 소스·OCR 검사, 격리 설치·파일 1,111개 대조·앱 실행·뜻 검색·문서 처리·제거와
+        0.3.47~0.3.52에서 받는 업데이트 패치를 확인했습니다. Windows Server 2022 검사는 이번에 하지 않았습니다.
+        탐색기 우클릭 메뉴에 XDF 명령이 정확히 한 번 나타나는 검사는 0.3.52까지 실패했으며 이번에는 실행하지 않았습니다.
+        실제 입력 장치와 인쇄 조작은 추가 확인이 필요합니다.
+        <a href="https://github.com/Keilkim/ADF/releases/tag/v0.3.52"
           >릴리즈 안내</a
         >에서 검증 범위와 파일 해시를 확인할 수 있습니다.
       </p>
@@ -107,14 +107,14 @@
             <a href="https://github.com/Keilkim/ADF/actions/workflows/windows-build.yml"
               >GitHub Actions Windows workflow</a
             > builds public source on GitHub-hosted runners and retains unsigned
-            review artifacts. Windows 0.3.51 comes from that workflow and is
-            published unsigned; workflow results are available at the link.
+            review artifacts. Windows 0.3.52 and earlier came from that workflow.
+            Windows 0.3.52 was built locally by the maintainer with the same
+            scripts/build-windows.ps1 and is published unsigned.
           </li>
           <li>
-            Installation, packaged app execution, document processing and
-            uninstall passed on Windows Server 2022. The final installer also passed a Windows 11 Home
-            check covering all 1,156 installed files, application launch and uninstall. On both Windows 11 and Windows
-            Server 2022, the check that Explorer shows exactly one XDF context menu command failed.
+            For 0.3.52, installation, all 1,111 installed files, packaged app execution, document processing,
+            update patches from 0.3.47-0.3.52 and uninstall passed on a Windows 11 Home PC; Windows Server 2022
+            was not tested. Through 0.3.52, the check that Explorer shows exactly one XDF context menu command failed.
           </li>
           <li>
             Core PDF and stamp operations stay local. Optional Gemini HWPX conversion sends selected page images and text to Google only after the user enables transmission.
