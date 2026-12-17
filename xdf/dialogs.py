@@ -645,6 +645,13 @@ class PrintOptionsDialog(QDialog):
         self.duplex = QComboBox()
         self.duplex.setAccessibleName('양면 인쇄')
         form.addRow('양면', self.duplex)
+        self.order = QComboBox()
+        for title, reverse in (('첫 쪽부터', False), ('마지막 쪽부터 (역순)', True)):
+            self.order.addItem(title, reverse)
+        self.order.setAccessibleName('인쇄 순서')
+        self.order.setToolTip('인쇄한 면이 위로 나와 순서가 거꾸로 쌓이는 프린터에서는 마지막 쪽부터를 고르세요.\n'
+                              '프린터마다 따로 기억합니다.')
+        form.addRow('인쇄 순서', self.order)
         self.color = QComboBox()
         self.color.setAccessibleName('색상')
         form.addRow('색상', self.color)
@@ -691,12 +698,33 @@ class PrintOptionsDialog(QDialog):
         self._load_printers()
         self.printer.currentIndexChanged.connect(self._printer_changed)
         for signal in (self.target.currentIndexChanged, self.ranges.textChanged, self.per_sheet.currentIndexChanged,
-                       self.scale.currentIndexChanged, self.percent.valueChanged):
+                       self.scale.currentIndexChanged, self.percent.valueChanged, self.order.currentIndexChanged):
             signal.connect(self._update)
         self._update()
 
     def _setting(self, key, default=None):
         return self.settings.value(f'print/{key}', default) if self.settings is not None else default
+
+    def _reverse_printers(self):
+        # Printer names can hold slashes, which QSettings keys cannot, so the
+        # printers that print last page first are kept as one list.
+        value = self._setting('reverse_printers', [])
+        if isinstance(value, str):
+            value = [value] if value else []
+        return [str(name) for name in value or []]
+
+    @property
+    def reverse(self):
+        return bool(self.order.currentData())
+
+    def reverse_for(self, name):
+        """Print order for the printer that finally prints.
+
+        The system dialog can switch printers, so another printer follows its
+        own remembered order rather than the one shown here."""
+        if not name or not self.printer.isEnabled() or name == self.printer.currentText():
+            return self.reverse
+        return name in self._reverse_printers()
 
     def _load_printers(self):
         from PySide6.QtPrintSupport import QPrinterInfo
@@ -746,6 +774,7 @@ class PrintOptionsDialog(QDialog):
             index = self.color.findData(info.defaultColorMode())
         self.color.setCurrentIndex(max(0, index))
         self.color.setEnabled(self.color.count() > 1)
+        self.order.setCurrentIndex(int(self.printer.currentText() in self._reverse_printers()))
 
     def configure(self, printer):
         """Apply the choices to a QPrinter so printing needs no system dialog."""
@@ -773,6 +802,11 @@ class PrintOptionsDialog(QDialog):
         self.settings.setValue('print/duplex', self.duplex.currentText())
         self.settings.setValue('print/color', self.color.currentText())
         self.settings.setValue('print/per_sheet', self.per_sheet.currentData())
+        name = self.printer.currentText()
+        printers = [printer for printer in self._reverse_printers() if printer != name]
+        if self.reverse:
+            printers.append(name)
+        self.settings.setValue('print/reverse_printers', printers)
 
     def paper_points(self):
         """The chosen paper in points, or A4 when the system dialog picks it."""
@@ -807,6 +841,8 @@ class PrintOptionsDialog(QDialog):
                         '각 쪽은 칸에 맞춰 줄이고 가로세로 비율은 유지됩니다.')
             if per_sheet == 1 and self.scale.currentData() in ('actual', 'custom'):
                 text += ' 인쇄 영역보다 큰 부분은 잘릴 수 있습니다.'
+            if self.reverse:
+                text += ' 마지막 쪽부터 인쇄합니다.'
             self.summary.setText(text)
         except ValueError as error:
             self.pages = []

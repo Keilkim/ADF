@@ -85,3 +85,19 @@ def sheet_cells(printable, columns, rows, gap=0):
 def sheets(pages, count):
     """Group pages in print order, `count` to a sheet."""
     return [pages[start:start + count] for start in range(0, len(pages), count)]
+
+
+def sheet_order(groups, reverse=False, duplex=False):
+    """Sides in the order they are sent to the printer.
+
+    Reversed output starts from the last paper, for printers that stack pages
+    face up. Two-sided printing keeps each paper's front before its back, so a
+    lone last front gets an empty back (an empty list prints a blank side)."""
+    if not reverse:
+        return list(groups)
+    if not duplex:
+        return list(reversed(groups))
+    papers = [list(groups[start:start + 2]) for start in range(0, len(groups), 2)]
+    if papers and len(papers[-1]) == 1:
+        papers[-1].append([])
+    return [side for paper in reversed(papers) for side in paper]

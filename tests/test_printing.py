@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pymupdf
-from PySide6.QtCore import QMarginsF, QRectF, QSizeF, QTimer, Qt
+from PySide6.QtCore import QMarginsF, QRectF, QSettings, QSizeF, QTimer, Qt
 from PySide6.QtGui import QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtTest import QTest
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
 from xdf.app import MainWindow
 from xdf.dialogs import PrintOptionsDialog, SplitDialog
-from xdf.printing import print_pages, print_rect, sheet_cells, sheet_grid, sheet_landscape, sheets
+from xdf.printing import print_pages, print_rect, sheet_cells, sheet_grid, sheet_landscape, sheet_order, sheets
 from xdf.theme import STYLE
 
 
@@ -78,6 +78,18 @@ class PrintGeometryTests(unittest.TestCase):
         self.assertEqual(sheets([4, 1, 2, 7, 9], 2), [[4, 1], [2, 7], [9]])
         self.assertEqual(sheets([3], 4), [[3]])
 
+    def test_reversed_order_keeps_two_sided_papers_together(self):
+        groups = [[0], [1], [2], [3], [4]]
+        self.assertEqual(sheet_order(groups), groups)
+        self.assertEqual(sheet_order(groups, duplex=True), groups)
+        self.assertEqual(sheet_order(groups, reverse=True), [[4], [3], [2], [1], [0]])
+        # The last paper's lone front gets a blank back, then papers run backwards.
+        self.assertEqual(sheet_order(groups, reverse=True, duplex=True), [[4], [], [2], [3], [0], [1]])
+        self.assertEqual(sheet_order(groups[:4], reverse=True, duplex=True), [[2], [3], [0], [1]])
+        self.assertEqual(sheet_order([[0, 1, 2, 3]], reverse=True, duplex=True), [[0, 1, 2, 3], []])
+        self.assertEqual(sheet_order([], reverse=True, duplex=True), [])
+        self.assertEqual(groups, [[0], [1], [2], [3], [4]])
+
 
 class PrintAndExtractTests(unittest.TestCase):
     @classmethod
@@ -120,8 +132,9 @@ class PrintAndExtractTests(unittest.TestCase):
         self.temp.cleanup()
         self.assertEqual(self.errors, [])
 
-    def print_pdf(self, target, ranges='', scale='fit', percent=100, reverse=False, per_sheet=1):
-        output = self.root/f'{target}-{scale}-{percent}-{reverse}-{per_sheet}.pdf'
+    def print_pdf(self, target, ranges='', scale='fit', percent=100, reverse=False, per_sheet=1,
+                  order=False, duplex=False):
+        output = self.root/f'{target}-{scale}-{percent}-{reverse}-{per_sheet}-{order}-{duplex}.pdf'
 
         def choose(dialog):
             dialog.target.setCurrentIndex(dialog.target.findData(target))
@@ -129,6 +142,7 @@ class PrintAndExtractTests(unittest.TestCase):
             dialog.scale.setCurrentIndex(dialog.scale.findData(scale))
             dialog.percent.setValue(percent)
             dialog.per_sheet.setCurrentIndex(dialog.per_sheet.findData(per_sheet))
+            dialog.order.setCurrentIndex(dialog.order.findData(order))
             dialog.native = True
             dialog.accept()
             return dialog.result()
@@ -144,8 +158,11 @@ class PrintAndExtractTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted
 
         # Installed printers (and their colour defaults) must not leak in.
+        # PDF output has no second side, so a two-sided device is stood in for.
+        side = QPrinter.DuplexMode.DuplexLongSide if duplex else QPrinter.DuplexMode.DuplexNone
         with patch.object(PrintOptionsDialog, 'exec', choose), patch('xdf.app.QPrintDialog.exec', printer), \
-             patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=[]):
+             patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=[]), \
+             patch.object(QPrinter, 'duplex', return_value=side):
             self.window.print_document()
         return output
 
@@ -155,6 +172,9 @@ class PrintAndExtractTests(unittest.TestCase):
             for page, index in zip(doc, expected_pages):
                 self.assertAlmostEqual(page.rect.width, 595, delta=1)
                 self.assertAlmostEqual(page.rect.height, 842, delta=1)
+                if index is None:
+                    self.assertEqual(page.get_image_info(), [])
+                    continue
                 pm = page.get_pixmap(colorspace=pymupdf.csRGB)
                 color = pm.pixel(pm.width//2, pm.height//2)
                 for observed, expected in zip(color, self.colors[index]):
@@ -194,6 +214,53 @@ class PrintAndExtractTests(unittest.TestCase):
         self.assert_sheets(self.print_pdf('range', '2,4,6,1,3', per_sheet=4), [[1, 3, 5, 0], [2]], False)
         # Reversed output reverses sheets, not the pages printed on each one.
         self.assert_sheets(self.print_pdf('all', per_sheet=4, reverse=True), [[4, 5], [0, 1, 2, 3]], False)
+
+    def test_last_page_first_order_prints_backwards(self):
+        self.assert_artwork(self.print_pdf('all', order=True), [5, 4, 3, 2, 1, 0])
+        self.assert_artwork(self.print_pdf('range', '2,4,6,1', order=True), [0, 5, 3, 1])
+        self.assert_sheets(self.print_pdf('all', per_sheet=4, order=True), [[4, 5], [0, 1, 2, 3]], False)
+        # Two-sided: each paper keeps its front first, and an odd last front gets a blank back.
+        self.assert_artwork(self.print_pdf('all', order=True, duplex=True), [4, 5, 2, 3, 0, 1])
+        self.assert_artwork(self.print_pdf('range', '1-5', order=True, duplex=True), [4, None, 2, 3, 0, 1])
+        self.assert_artwork(self.print_pdf('range', '1-5', duplex=True), [0, 1, 2, 3, 4])
+
+    def test_print_order_is_remembered_for_each_printer(self):
+        settings = QSettings(str(self.root/'print.ini'), QSettings.Format.IniFormat)
+        names = ['Face up', r'\\server\Face down']
+        with patch.object(self.window, 'settings', settings), \
+             patch('PySide6.QtPrintSupport.QPrinterInfo.availablePrinterNames', return_value=names), \
+             patch('PySide6.QtPrintSupport.QPrinterInfo.defaultPrinterName', return_value=names[1]):
+            dialog = PrintOptionsDialog(6, 0, [0], self.window)
+            self.assertEqual(dialog.printer.currentText(), names[1])
+            self.assertFalse(dialog.reverse)
+            dialog.printer.setCurrentText(names[0])
+            dialog.order.setCurrentIndex(dialog.order.findData(True))
+            self.assertIn('마지막 쪽부터 인쇄합니다', dialog.summary.text())
+            dialog.accept()
+            dialog.deleteLater()
+            self.assertEqual(dialog._reverse_printers(), [names[0]])
+            reopened = PrintOptionsDialog(6, 0, [0], self.window)
+            self.assertEqual(reopened.printer.currentText(), names[0])
+            self.assertTrue(reopened.reverse)
+            # Another printer keeps its own order, and switching back restores it.
+            reopened.printer.setCurrentText(names[1])
+            self.assertFalse(reopened.reverse)
+            self.assertNotIn('마지막 쪽부터', reopened.summary.text())
+            reopened.printer.setCurrentText(names[0])
+            self.assertTrue(reopened.reverse)
+            # A printer picked later in the system dialog follows its own order.
+            self.assertTrue(reopened.reverse_for(names[0]))
+            self.assertFalse(reopened.reverse_for(names[1]))
+            self.assertFalse(reopened.reverse_for('Other printer'))
+            self.assertTrue(reopened.reverse_for(''))
+            reopened.printer.setCurrentText(names[1])
+            self.assertTrue(reopened.reverse_for(names[0]))
+            self.assertFalse(reopened.reverse_for(names[1]))
+            reopened.printer.setCurrentText(names[0])
+            reopened.order.setCurrentIndex(reopened.order.findData(False))
+            reopened.accept()
+            reopened.deleteLater()
+            self.assertFalse(PrintOptionsDialog(6, 0, [0], self.window).reverse)
 
     def test_pages_per_sheet_disables_scaling_and_explains_sheet_count(self):
         dialog = PrintOptionsDialog(6, 2, [2], self.window)

@@ -2827,7 +2827,7 @@ class MainWindow(QMainWindow):
     def print_document(self):
         from PySide6.QtCore import QRectF, QSizeF
         from .dialogs import PrintOptionsDialog
-        from .printing import print_rect, sheet_cells, sheet_grid, sheet_landscape, sheets
+        from .printing import print_rect, sheet_cells, sheet_grid, sheet_landscape, sheet_order, sheets
 
         if not self.document.page_count:
             return
@@ -2870,10 +2870,10 @@ class MainWindow(QMainWindow):
             # changed in the system dialog still lay out correctly.
             (columns, rows), _ = sheet_grid(per_sheet, target.width(), target.height(), first.width, first.height)
             cells, scale = sheet_cells(target, columns, rows, printer.resolution()*6/72), ('fit', 100)
-        groups = sheets(pages, per_sheet)
-        # Reversed output reverses whole sheets; pages within one keep reading order.
-        if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
-            groups.reverse()
+        # Reversed output reverses whole sheets; pages within one keep reading
+        # order, and two-sided papers keep their front before their back.
+        reverse = options.reverse_for(printer.printerName()) or printer.pageOrder() == QPrinter.PageOrder.LastPageFirst
+        groups = sheet_order(sheets(pages, per_sheet), reverse, printer.duplex() != QPrinter.DuplexMode.DuplexNone)
         progress = QProgressDialog('인쇄 데이터를 준비하고 있습니다','취소',0,len(pages),self)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
